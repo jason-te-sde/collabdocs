@@ -18,6 +18,8 @@ quiet_the_machine() {
 # The official build, checked against the checksum list published next to it.
 install_node() {
   if [ "$(node --version 2>/dev/null)" = "$NODE_VERSION" ]; then return; fi
+  # The official Linux build links against libatomic, which a minimal Ubuntu image lacks.
+  apt-get install -y -q libatomic1
   local dir
   dir=$(mktemp -d)
   (
