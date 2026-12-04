@@ -116,6 +116,32 @@ node --import tsx bench/run.ts --editors 50 --writer-share 1 --label allwrite-50
 
 `bench/run.ts` takes `--editors` and `--label`; every protocol value above is its default. It creates the document and the users, starts the server, runs, writes the file and removes what it created. `--skip-quiet-check` exists for trying the harness out; a result written with it is always marked invalid.
 
+### Across a network (Addendum 7)
+
+Two Ubuntu 24.04 machines on one private network, both with a clone of this repository at the same commit in `/root/collabdocs`:
+
+```sh
+# server machine, as root: Node, PostgreSQL, Redis, the schema; writes /root/bench-urls.env
+bash /root/collabdocs/apps/collab/bench/network/setup-server.sh <server private address>
+# generator machine, as root: Node and the dependencies; prints a public key
+bash /root/collabdocs/apps/collab/bench/network/setup-generator.sh
+```
+
+Put the printed key in the server machine's `/root/.ssh/authorized_keys` and copy `/root/bench-urls.env` from the server machine to the generator machine (it holds the database and Redis passwords; copy it without printing it). Then, on the generator machine:
+
+```sh
+cd /root/collabdocs/apps/collab
+set -a; . /root/bench-urls.env; set +a
+# One SSH connection for the whole series, so that the commands of a run do not each
+# open a connection on the generator machine (two of them read the CPU at the window's edges).
+ssh -fNM -o ControlPath=/root/.ssh/cm-%C -o ControlPersist=yes root@<server private address>
+node --import tsx bench/run.ts --editors 50 --label net-50-run1 \
+  --server-shell "ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@<server private address>" \
+  --server-address <server private address> --server-repo /root/collabdocs
+```
+
+The file is written to `apps/collab/bench/results/network/net-50-run1.json`.
+
 ## Convergence test
 
 `apps/collab/test/convergence.test.ts` is a fast-check property test against a real collab server. Three clients make random inserts, deletes and formatting changes (bold, on and off) on one `Y.Text` and insert and delete paragraphs in a `Y.XmlFragment`, hold their updates back and release them late, in random order and sometimes twice, apply what the server relays to them late and in random order, pause for random times, and go offline and come back through a new handshake. At the end they must all hold the same Yjs state as the database, the same text and the same formatting, and every token that was typed and not deleted must be in the text exactly once. It runs with `npm test` in about five seconds. A failure prints the seed and the run count; `FC_SEED=<seed> FC_RUNS=<runs> npx vitest run test/convergence.test.ts` repeats the same operations (the timing is real, so a failure that depends on timing may need a few tries).
@@ -174,6 +200,29 @@ Why the defaults should admit this load, before the runs: a socket is sent about
 The results of Addendum 5 are kept, unchanged, in `apps/collab/bench/results/earlier-before-queue-sweep/` (made from commit `f000b55`), next to `earlier-before-security-fixes/`. The README's Performance section is generated from the new runs only.
 
 The results made on `127e75b` stand for the release. The changes after them (the server accepts the WebSocket transport only, and the sweep closes a connection only when it is over a cap and not draining) do not touch the per-message path, so the runs are not repeated.
+
+### Addendum 7: the runs repeated across a real network
+
+**Why.** Every run above has the clients and the server on one machine, talking over `127.0.0.1`, and the README lists "any real network" under what is not measured. This addendum repeats the fifteen runs with the server on one machine and the clients on another, so that every message crosses a network card, the kernel's network stack on both ends and the wire between them. It was committed before the first measured run across the network.
+
+**The machines.** Two DigitalOcean Droplets of the same size in one region (`sfo2`): CPU-Optimized `c-4`, 4 dedicated vCPUs and 8 GiB of RAM, Ubuntu 24.04 on x86-64, with nothing installed beyond what the setup scripts install and the provider's own agent. They talk over the region's private network (VPC), by private address; no TLS, proxy or load balancer is in the path. Both machines are set up by the scripts in `apps/collab/bench/network/` from a clone at the commit under test: Node v25.6.1 on both (the version of the loopback runs; the official build, checked against its published checksum), PostgreSQL 17 from the PostgreSQL project's packages and Redis 8 from Redis's packages on the server machine, each listening on loopback and the private address only (Redis without persistence, as on loopback, and with a password). The scripts stop the scheduled package updates, which would otherwise run during a measurement.
+
+- **The server machine** runs the collab server, PostgreSQL and Redis.
+- **The generator machine** runs the orchestrator (`bench/run.ts`) and the generator processes.
+
+**What is the same.** The sample, the statistic, the sizes and workloads (the nine one-in-five runs at 50, 100 and 200 editors, then the six all-write runs at 50 and 100, each set in rounds), the run counts, one run at a time, a fresh server, document and users per run, the server command and its variables (except the address it listens on), the default limits, the generator rule (at most 40 editors per process, one more process when a run is invalid because the generator lags, at most 8), and the rules for an invalid and a failed run. The README's claim stays defined on loopback; the network runs are reported next to the loopback runs and do not enter it.
+
+**What a sample crosses.** The writer and the receiver of every sample are on the generator machine, so a latency is still the difference of two readings of one clock, and every sample crosses the network twice: from the writer to the server, and from the server to the receiver. The clock of the server machine never enters a latency.
+
+**How the server is driven.** The orchestrator starts the server on the server machine over SSH (`bench/run.ts --server-shell "ssh ..." --server-address <private address> --server-repo <clone>`), with the same command and variables as on loopback, the generated secrets sent over the connection's input rather than on a command line; the server's log comes back over the same connection and is checked for warnings and errors as before. Before the run the orchestrator refuses to start if the server machine is not at the same commit. The server's memory and CPU time are read once a second from `/proc/<pid>/stat` and `/proc/<pid>/status` over one SSH connection (Linux's `ps` gives whole seconds of CPU time only), and each sample is time-stamped by the orchestrator when it arrives; samples that arrive unreadable are counted. The orchestrator creates the fixture in, and reads the final document back from, the server machine's PostgreSQL over the private network.
+
+**A quiet machine, twice.** The quiet-machine rule applies to both machines, with the same thresholds, measured with `top -b -n 2 -d 2` (the second sample): at least 70% idle and no process outside the run at or above 20% of a core. Both checks are recorded, and a run is invalid if either machine was not quiet.
+
+**What is recorded in addition.** `serverMachine`: its commit, whether its tree was dirty, its Node version, processor, cores, RAM and kernel, its load average and its quiet check. `network.pingBeforeRun`: 20 ICMP round trips from the generator machine to the server's address just before the run (minimum, mean, maximum, deviation). `network.cpuInWindow`: the share of the window in which each machine's CPUs were busy and the share stolen by the hypervisor, from `/proc/stat` at the start and end of the window; on dedicated vCPUs the stolen share should be near zero, and it is recorded so that a reader can see it was. `machine` is the generator machine. Results files are in `apps/collab/bench/results/network/`, named `net-<size>-run<k>.json` and `net-allwrite-<size>-run<k>.json`.
+
+**Checked before this addendum.** The network mode has unit tests and an end-to-end test that runs it with `sh -c` in place of SSH (`test/bench-network-smoke.test.ts`, part of `npm test`). On the two machines it was exercised with one unmeasured run of 20 editors and 8 seconds before this addendum was committed; its output was thrown away, and no parameter above was chosen or changed because of it.
+
+**Not measured.** Any path over the Internet: a user's own connection adds its round trip to every delivery, and the data-center round trip here is a fraction of a millisecond. TLS, proxies and load balancers. Machines of another size or another provider.
 
 ### Notes that do not change any measurement
 
