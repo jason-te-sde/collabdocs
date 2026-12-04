@@ -1,10 +1,13 @@
 import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
   UsageStream,
   checkSameCommit,
   encodeEnv,
   parsePing,
+  refuseIfAnswering,
   samplerScript,
   serverScript,
   shellQuote,
@@ -119,6 +122,17 @@ describe("parsePing", () => {
     expect(() =>
       parsePing("20 packets transmitted, 0 received, 100% packet loss, time 3805ms\n"),
     ).toThrow(/ping/);
+  });
+});
+
+describe("refuseIfAnswering", () => {
+  it("refuses to start a server where one already answers, and accepts a free port", async () => {
+    const stale = createServer((_, response) => response.end("ok"));
+    await new Promise<void>((resolve) => stale.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(stale.address() as AddressInfo).port}/healthz`;
+    await expect(refuseIfAnswering(url)).rejects.toThrow(/already answers/);
+    await new Promise((resolve) => stale.close(resolve));
+    await expect(refuseIfAnswering(url)).resolves.toBeUndefined();
   });
 });
 

@@ -166,6 +166,7 @@ describe("shells", () => {
     expect(machine.cores).toBe(os.cpus().length);
     expect(machine.cpu.length).toBeGreaterThan(0);
     expect(machine.platform).toContain(os.arch());
+    expect(machine.nodeVersion).toMatch(/^v\d+\./);
     expect(Object.keys(machine.loadAverage)).toEqual(["m1", "m5", "m15"]);
   });
   it("samples top at the other end with the command of its platform", async () => {

@@ -213,12 +213,14 @@ export interface MachineFacts {
   cores: number;
   ramGiB: number;
   platform: string;
+  nodeVersion: string;
   loadAverage: { m1: number; m5: number; m15: number };
 }
 
 const MACHINE_SNIPPET =
   'const os=require("os");const l=os.loadavg();console.log(JSON.stringify({' +
   "cpu:os.cpus()[0].model.trim(),cores:os.cpus().length,ramGiB:Math.round(os.totalmem()/2**30)," +
+  "nodeVersion:process.version," +
   'platform:os.type()+" "+os.release()+" "+os.arch(),loadAverage:{m1:l[0],m5:l[1],m15:l[2]}}))';
 
 /** The machine at the other end of a shell, as Node there sees it. */

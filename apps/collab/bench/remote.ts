@@ -133,6 +133,21 @@ export function parsePing(text: string): PingSummary {
   };
 }
 
+/**
+ * Refuses when something already answers at `url`: a server left over from an earlier run
+ * would answer the health check of the new one, which then fails to listen.
+ */
+export async function refuseIfAnswering(url: string): Promise<void> {
+  let answered = false;
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(2000) });
+    answered = true;
+  } catch {
+    // nothing listening (or not answering within two seconds): free
+  }
+  if (answered) throw new Error(`a server already answers at ${url}; stop it first`);
+}
+
 /** The server must run the code the generator runs: refuses different commits. */
 export function checkSameCommit(generatorCommit: string, serverCommit: string): void {
   if (generatorCommit !== serverCommit) {

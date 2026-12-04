@@ -6,6 +6,11 @@
  * It creates a document with one user per editor, starts the real collab server as a
  * separate production-mode process, starts the load-generator processes, measures,
  * and writes one JSON file. The server and the fixture are removed at the end.
+ *
+ * With --server-shell (for example "ssh root@10.0.0.2", split on spaces) the server runs on
+ * the machine at the other end of that shell, in --server-repo, listening on
+ * --server-address, and the result goes to results/network/ (Addendum 7 of the protocol).
+ * The generator processes stay on this machine, so a latency is always read on one clock.
  */
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -26,7 +31,28 @@ import pg from "pg";
 import * as Y from "yjs";
 import { nameOf, nowMs } from "./client";
 import { joinLatencies } from "./join";
-import { processUsage, provenance, waitForQuiet } from "./machine";
+import {
+  connectShell,
+  cpuShares,
+  machineOn,
+  processUsage,
+  provenance,
+  systemCpuOn,
+  waitForQuiet,
+  waitForQuietOn,
+  type CpuTicks,
+  type Shell,
+} from "./machine";
+import {
+  UsageStream,
+  checkSameCommit,
+  encodeEnv,
+  parsePing,
+  refuseIfAnswering,
+  samplerScript,
+  serverScript,
+  shellQuote,
+} from "./remote";
 import { measureSkew } from "./skew";
 import { summarize } from "./stats";
 import { judgeRun } from "./validity";
@@ -36,6 +62,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const collabDir = path.resolve(here, "..");
 const repoRoot = path.resolve(collabDir, "../..");
 export const RESULTS_DIR = "apps/collab/bench/results";
+export const NETWORK_RESULTS_DIR = "apps/collab/bench/results/network";
 
 /** The protocol's values. They are the defaults on purpose: a run states what it changed. */
 const DEFAULTS = {
@@ -78,7 +105,11 @@ const editorsPerWorker = num("editors-per-worker", DEFAULTS.editorsPerWorker);
 const workerCount = num("workers", Math.ceil(editors / editorsPerWorker));
 const readerCursorIntervalMs = num("reader-cursor-interval", DEFAULTS.readerCursorIntervalMs);
 const port = num("port", 4400);
-const out = arg("out") ?? path.join(RESULTS_DIR, `${label}.json`);
+const serverShellPrefix = arg("server-shell")?.trim().split(/\s+/);
+const remote = serverShellPrefix !== undefined;
+const serverAddress = arg("server-address") ?? "127.0.0.1";
+const serverRepo = arg("server-repo") ?? repoRoot;
+const out = arg("out") ?? path.join(remote ? NETWORK_RESULTS_DIR : RESULTS_DIR, `${label}.json`);
 const skipQuietCheck = flag("skip-quiet-check");
 /** Every k-th editor writes, so that the writers are spread over the generator processes. */
 const isWriter = (i: number) => i % Math.round(1 / writerShare) === 0;
@@ -93,6 +124,9 @@ const userId = (i: number) => `user_bench_${runId}_${i}`;
 
 const children: ChildProcess[] = [];
 let tmp = "";
+/** With --server-shell: the shell to the server machine, and the server's pid there. */
+let serverShell: Shell | null = null;
+let remoteServerPid: number | null = null;
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
 
 /** The versions of the services the server talks to, for the results file. */
@@ -158,24 +192,29 @@ async function storedHash(pool: pg.Pool): Promise<string> {
   return createHash("sha1").update(doc.getText("text").toString()).digest("hex");
 }
 
-function startServer(logFile: string): ChildProcess {
-  // The command of `npm run start -w apps/collab` without the wrapper processes, so that
-  // the pid that is measured is the server itself. Only what the server needs is passed on:
-  // no COLLAB_* variable, so every limit is its default.
-  const env = {
-    PATH: process.env.PATH ?? "",
+/**
+ * What the server is given. Only what it needs: no limit variable, so every limit is its
+ * default. On another machine it listens on --server-address, which the editors dial.
+ */
+function serverEnv(): Record<string, string> {
+  return {
     NODE_ENV: "production",
     DATABASE_URL: databaseUrl,
     REDIS_URL: redisUrl,
     COLLAB_TOKEN_SECRET: tokenSecret,
     REDIS_MESSAGE_SECRET: redisMessageSecret,
     COLLAB_PORT: String(port),
-    COLLAB_HOST: "127.0.0.1",
+    COLLAB_HOST: serverAddress,
     COLLAB_INSTANCE_ID: "bench",
   };
+}
+
+function startServer(logFile: string): ChildProcess {
+  // The command of `npm run start -w apps/collab` without the wrapper processes, so that
+  // the pid that is measured is the server itself.
   const server = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
     cwd: collabDir,
-    env,
+    env: { PATH: process.env.PATH ?? "", ...serverEnv() },
     stdio: ["ignore", "ignore", "pipe"],
   });
   server.stderr!.pipe(createWriteStream(logFile));
@@ -183,10 +222,63 @@ function startServer(logFile: string): ChildProcess {
   return server;
 }
 
+/** The same server on the machine at the other end of `shell`; resolves with its pid there. */
+async function startRemoteServer(
+  shell: Shell,
+  logFile: string,
+): Promise<{ child: ChildProcess; pid: number }> {
+  const child = spawn(shell.prefix[0]!, [...shell.prefix.slice(1), serverScript(serverRepo)], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  children.push(child);
+  child.stderr!.pipe(createWriteStream(logFile));
+  child.stdin!.end(encodeEnv(serverEnv()));
+  const pid = await new Promise<number>((resolve, reject) => {
+    let text = "";
+    const onData = (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+      const line = /^pid (\d+)\n/.exec(text);
+      if (line) {
+        child.stdout!.off("data", onData);
+        child.off("exit", onExit);
+        resolve(Number(line[1]));
+      }
+    };
+    const onExit = (code: number | null) =>
+      reject(new Error(`the collab server exited with ${code} before it started`));
+    child.stdout!.on("data", onData);
+    child.once("exit", onExit);
+  });
+  child.stdout!.resume();
+  return { child, pid };
+}
+
+/** Samples the server at the other end of `shell` once a second, stamped on arrival. */
+function startRemoteSampler(
+  shell: Shell,
+  pid: number,
+  usage: Array<{ at: number; rssKiB: number; cpuSeconds: number }>,
+): UsageStream {
+  const stream = new UsageStream();
+  const child = spawn(shell.prefix[0]!, [...shell.prefix.slice(1), samplerScript(pid)], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  children.push(child);
+  child.stdout!.setEncoding("utf8");
+  child.stdout!.on("data", (chunk: string) => {
+    for (const sample of stream.push(chunk)) usage.push({ at: nowMs(), ...sample });
+  });
+  return stream;
+}
+
+async function stopRemoteServer(shell: Shell, pid: number): Promise<void> {
+  await shell.run(`kill -TERM ${pid} 2>/dev/null; sleep 0.5; kill -KILL ${pid} 2>/dev/null; true`);
+}
+
 async function waitHealthy(): Promise<void> {
   for (let i = 0; i < 100; i += 1) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+      const response = await fetch(`http://${serverAddress}:${port}/healthz`);
       if (response.ok) return;
     } catch {
       // not listening yet
@@ -241,36 +333,85 @@ async function main(): Promise<void> {
   const wallStart = Date.now();
   tmp = mkdtempSync(path.join(os.tmpdir(), "collabdocs-bench-"));
 
+  // With the server on another machine, both machines are checked and described.
+  const local = remote ? await connectShell(["sh", "-c"]) : null;
+  serverShell = remote ? await connectShell(serverShellPrefix) : null;
+  const maxWaitMs = DEFAULTS.quietMaxWaitMinutes * 60_000;
+  const notChecked = { quiet: false, waitedMs: 0, sample: { idlePercent: NaN, top: [] } };
   const quiet = skipQuietCheck
-    ? { quiet: false, waitedMs: 0, sample: { idlePercent: NaN, top: [] } }
-    : await waitForQuiet(DEFAULTS.quietMaxWaitMinutes * 60_000);
-  if (!skipQuietCheck && !quiet.quiet) {
-    throw new Error(
-      `the machine did not become quiet within ${DEFAULTS.quietMaxWaitMinutes} minutes (idle ${quiet.sample.idlePercent}%)`,
+    ? notChecked
+    : local
+      ? await waitForQuietOn(local, maxWaitMs, [process.pid])
+      : await waitForQuiet(maxWaitMs);
+  const serverQuiet =
+    serverShell && !skipQuietCheck ? await waitForQuietOn(serverShell, maxWaitMs) : notChecked;
+  const notQuiet = (machine: string, idle: number) =>
+    new Error(
+      `the ${machine} did not become quiet within ${DEFAULTS.quietMaxWaitMinutes} minutes (idle ${idle}%)`,
     );
+  if (!skipQuietCheck && !quiet.quiet) throw notQuiet("machine", quiet.sample.idlePercent);
+  if (!skipQuietCheck && serverShell && !serverQuiet.quiet) {
+    throw notQuiet("server machine", serverQuiet.sample.idlePercent);
   }
   const where = provenance(repoRoot, RESULTS_DIR);
+  const serverFacts = serverShell
+    ? await (async () => {
+        const repo = shellQuote(serverRepo);
+        const commit = await serverShell!.run(`git -C ${repo} rev-parse HEAD`);
+        checkSameCommit(where.commit, commit);
+        const status = await serverShell!.run(
+          `git -C ${repo} status --porcelain -- . ${shellQuote(`:(exclude)${RESULTS_DIR}`)}`,
+        );
+        return { commit, dirty: status !== "", ...(await machineOn(serverShell!)) };
+      })()
+    : null;
+  const ping = local
+    ? parsePing(await local.run(`ping -c 20 -i 0.2 -q ${shellQuote(serverAddress)}`))
+    : null;
   const startedAt = new Date().toISOString();
 
+  await refuseIfAnswering(`http://${serverAddress}:${port}/healthz`);
   await fixture(pool);
   const logFile = path.join(tmp, "server.log");
-  const server = startServer(logFile);
+  let server: ChildProcess;
+  let serverPid: number;
+  if (serverShell) {
+    ({ child: server, pid: serverPid } = await startRemoteServer(serverShell, logFile));
+    remoteServerPid = serverPid;
+  } else {
+    server = startServer(logFile);
+    serverPid = server.pid!;
+  }
   const serverExited = new Promise<never>((_, reject) =>
     server.once("exit", (code) => reject(new Error(`the collab server exited with ${code}`))),
   );
   serverExited.catch(() => {});
   await Promise.race([waitHealthy(), serverExited]);
-  const serverPid = server.pid!;
-  const idleUsage = processUsage(serverPid);
 
   const usage: Array<{ at: number; rssKiB: number; cpuSeconds: number }> = [];
-  const sampler = setInterval(() => {
-    try {
-      usage.push({ at: nowMs(), ...processUsage(serverPid) });
-    } catch {
-      // the process is gone; the exit handler reports it
-    }
-  }, 1000);
+  let sampler: NodeJS.Timeout | null = null;
+  let remoteUsage: UsageStream | null = null;
+  // The most recent sample of the server; on another machine, the next one to arrive.
+  const usageNow = async (): Promise<{ rssKiB: number; cpuSeconds: number }> => {
+    if (!remoteUsage) return processUsage(serverPid);
+    const seen = usage.length;
+    for (let i = 0; i < 50 && usage.length === seen; i += 1) await sleep(100);
+    if (usage.length === seen) throw new Error("no sample of the server arrived within 5 s");
+    return usage[usage.length - 1]!;
+  };
+  if (serverShell) {
+    remoteUsage = startRemoteSampler(serverShell, serverPid, usage);
+  }
+  const idleUsage = await usageNow();
+  if (!serverShell) {
+    sampler = setInterval(() => {
+      try {
+        usage.push({ at: nowMs(), ...processUsage(serverPid) });
+      } catch {
+        // the process is gone; the exit handler reports it
+      }
+    }, 1000);
+  }
 
   // Tokens are minted now: they live five minutes.
   const tokens: string[] = [];
@@ -294,7 +435,7 @@ async function main(): Promise<void> {
     }
     const config: WorkerConfig = {
       workerIndex: w,
-      url: `http://127.0.0.1:${port}`,
+      url: `http://${serverAddress}:${port}`,
       documentId,
       editors: share,
       typingIntervalMs: 1000 / ratePerWriter,
@@ -311,7 +452,7 @@ async function main(): Promise<void> {
   }
 
   await Promise.race([Promise.all(workers.map((w) => expectMessage(w, "ready"))), serverExited]);
-  const connectedUsage = processUsage(serverPid);
+  const connectedUsage = await usageNow();
   // How far apart the clocks of the generator processes are, measured before the run.
   const skews: Array<{ process: number; offsetMs: number; uncertaintyMs: number }> = [];
   for (let w = 0; w < workers.length; w += 1) {
@@ -321,6 +462,15 @@ async function main(): Promise<void> {
   const startAt = nowMs() + 500;
   const from = startAt + warmupSeconds * 1000;
   const to = from + durationSeconds * 1000;
+  // On two machines, how busy each was over the window, and how much the hypervisor took.
+  const ticksAt = (time: number) =>
+    sleep(Math.max(0, time - nowMs())).then(() =>
+      Promise.all([systemCpuOn(local!), systemCpuOn(serverShell!)]),
+    );
+  const windowTicks: Promise<Array<CpuTicks | null>[]> | null = serverShell
+    ? Promise.all([ticksAt(from), ticksAt(to)])
+    : null;
+  windowTicks?.catch(() => {});
   for (const worker of workers) worker.send({ type: "go", from, to });
   await Promise.race([sleep(to + drainSeconds * 1000 - nowMs()), serverExited]);
 
@@ -329,7 +479,12 @@ async function main(): Promise<void> {
   for (const worker of workers) worker.send({ type: "collect" });
   for (const message of await collected) results.push(message.result as WorkerResult);
   results.sort((a, b) => a.workerIndex - b.workerIndex);
-  clearInterval(sampler);
+  if (sampler) clearInterval(sampler);
+  const ticks = windowTicks ? await windowTicks : null;
+  const sharesOf = (machine: 0 | 1) => {
+    const [before, after] = [ticks?.[0]?.[machine], ticks?.[1]?.[machine]];
+    return before && after ? cpuShares(before, after) : null;
+  };
 
   // ---- numbers -----------------------------------------------------------------------
   const readRows = (file: string) => {
@@ -377,6 +532,8 @@ async function main(): Promise<void> {
       windowPeakOneSecond: peakCpu,
     },
     samples: inWindow.length,
+    // On another machine: samples that arrived unreadable (over the whole run).
+    ...(remoteUsage ? { samplesDropped: remoteUsage.dropped } : {}),
   };
 
   const hashes = results.flatMap((r) => r.finals.map((f) => f.hash));
@@ -410,8 +567,18 @@ async function main(): Promise<void> {
     negative: joined.negative,
     diverged: editors - commonCount,
     persistedMismatch,
-    machineQuiet: skipQuietCheck ? false : quiet.quiet,
+    machineQuiet: skipQuietCheck ? false : quiet.quiet && (!serverShell || serverQuiet.quiet),
   });
+  const quietCheckOf = (check: typeof quiet) =>
+    skipQuietCheck
+      ? { skipped: true }
+      : {
+          skipped: false,
+          quiet: check.quiet,
+          waitedSeconds: check.waitedMs / 1000,
+          idlePercent: check.sample.idlePercent,
+          busiestProcessPercent: check.sample.top[0]?.cpu ?? 0,
+        };
 
   const messages = results.reduce(
     (n, r) => ({ sync: n.sync + r.messages.sync, awareness: n.awareness + r.messages.awareness }),
@@ -427,16 +594,31 @@ async function main(): Promise<void> {
     protocol: "docs/benchmarks.md",
     startedAt,
     wallSeconds: (Date.now() - wallStart) / 1000,
-    quietCheck: skipQuietCheck
-      ? { skipped: true }
-      : {
-          skipped: false,
-          quiet: quiet.quiet,
-          waitedSeconds: quiet.waitedMs / 1000,
-          idlePercent: quiet.sample.idlePercent,
-          busiestProcessPercent: quiet.sample.top[0]?.cpu ?? 0,
-        },
+    quietCheck: quietCheckOf(quiet),
     ...where,
+    // The machine the server ran on, when it was not this one (`machine` above is this one,
+    // which ran the orchestrator and the generator processes).
+    ...(serverFacts
+      ? {
+          serverMachine: {
+            commit: serverFacts.commit,
+            dirty: serverFacts.dirty,
+            nodeVersion: serverFacts.nodeVersion,
+            machine: {
+              cpu: serverFacts.cpu,
+              cores: serverFacts.cores,
+              ramGiB: serverFacts.ramGiB,
+              platform: serverFacts.platform,
+            },
+            loadAverage: serverFacts.loadAverage,
+            quietCheck: quietCheckOf(serverQuiet),
+          },
+          network: {
+            pingBeforeRun: ping,
+            cpuInWindow: { machine: sharesOf(0), serverMachine: sharesOf(1) },
+          },
+        }
+      : {}),
     services: await serviceVersions(),
     parameters: {
       editors,
@@ -459,6 +641,9 @@ async function main(): Promise<void> {
         limits: "defaults",
         instances: 1,
       },
+      ...(serverShell
+        ? { network: { serverAddress, serverShell: serverShell.prefix[0]!, port } }
+        : {}),
     },
     traffic: {
       editsInWindow: joined.edits,
@@ -508,6 +693,12 @@ async function main(): Promise<void> {
 }
 
 async function shutdown(): Promise<void> {
+  // A server on another machine does not end with the shell that started it.
+  if (serverShell && remoteServerPid !== null) {
+    await stopRemoteServer(serverShell, remoteServerPid).catch((error: unknown) =>
+      console.error(`could not stop the collab server on the server machine: ${String(error)}`),
+    );
+  }
   for (const child of children) child.kill("SIGTERM");
   await sleep(500);
   for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
