@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+**/test-results
+**/playwright-report
+.lighthouseci*
+.claude
+.superpowers
+apps/collab/bench/results
+deploy/.env
+**/.env
+**/.env.*
+!**/.env.example
