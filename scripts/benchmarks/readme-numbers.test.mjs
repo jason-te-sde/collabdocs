@@ -356,7 +356,7 @@ test("the network text puts each size's median p95 next to loopback's", () => {
   assert.match(text, /Xeon 8168, 4 cores and 8 GB of RAM/);
   assert.match(text, /PostgreSQL 17\.12 and Redis 8\.12\.0/);
   assert.match(text, /highest p95 of any counted run across the network was 14\.0 ms/);
-  assert.match(text, /at most 0\.3% of either machine's CPU time/);
+  assert.match(text, /at most 0\.25% of either machine's CPU time/);
   assert.match(
     text,
     /\| `net-50-run2\.json` \| one-in-five \| 50 \(10 typing\) \| 2\.0 \| 8\.5 \|/,
@@ -380,6 +380,38 @@ test("mutation: a changed network cell, median or ping fails; so does a changed 
     r.label === "net-50-run1" ? { ...r, latencyMs: { ...r.latencyMs, p95: 8.4 } } : r,
   );
   assert.ok(checkReadme(good, base, DOCS, changed).length > 0);
+});
+
+test("a size with no counted run says why: every run invalid, the processes tried, the generator machine", () => {
+  const lagged = (label, processes, busy) => {
+    const r = net(label, 200, 3000, "invalid");
+    return {
+      ...r,
+      parameters: { ...r.parameters, generatorProcesses: processes },
+      network: {
+        ...r.network,
+        cpuInWindow: { ...r.network.cpuInWindow, machine: { busyPercent: busy, stealPercent: 0 } },
+      },
+      verdict: {
+        status: "invalid",
+        invalid: ["generator event-loop delay p99 204.19 ms is above 10.00 ms"],
+        failed: [],
+      },
+    };
+  };
+  const runs = [
+    ...networkRuns,
+    lagged("net-200-run1", 5, 93.2),
+    lagged("net-200-run2", 6, 95.71),
+    lagged("net-200-run3", 8, 94),
+  ];
+  const text = renderNetwork(runs, base);
+  assert.match(text, /200 editors no counted run/);
+  assert.match(
+    text,
+    /At 200 editors \(one-in-five\) no run counted: all 3 were invalid because the generator lagged, with 5 to 8 generator processes, and the generator machine was up to 95\.7% busy in their windows\./,
+  );
+  assert.doesNotMatch(text, /At 50 editors/);
 });
 
 test("an unclean network run is named, and an invalid one does not count", () => {

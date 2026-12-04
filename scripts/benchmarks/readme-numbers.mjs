@@ -317,6 +317,27 @@ export function renderNetwork(network, loopback) {
     });
     if (parts.length > 0) medians.push(`${scenario}: ${parts.join(", ")}`);
   }
+  // A size without a counted run: why, from its files.
+  const unmeasured = [];
+  for (const scenario of ["one-in-five", "all-write"]) {
+    for (const editors of sizes(network, scenario)) {
+      if (counted(network, scenario, editors).length > 0) continue;
+      const runs = network.filter(
+        (r) => scenarioOf(r) === scenario && r.parameters.editors === editors,
+      );
+      const lagged = runs.every((r) =>
+        r.verdict.invalid.some((reason) => reason.includes("generator event-loop")),
+      );
+      const processes = runs.map((r) => r.parameters.generatorProcesses);
+      const [fewest, most] = [Math.min(...processes), Math.max(...processes)];
+      const busy = runs
+        .map((r) => r.network.cpuInWindow?.machine?.busyPercent)
+        .filter((b) => Number.isFinite(b));
+      unmeasured.push(
+        `At ${editors} editors (${scenario}) no run counted: all ${runs.length} were invalid${lagged ? " because the generator lagged" : ""}, with ${fewest === most ? fewest : `${fewest} to ${most}`} generator processes${busy.length ? `, and the generator machine was up to ${fixed(Math.max(...busy), 1)}% busy in their windows` : ""}.`,
+      );
+    }
+  }
   const highest = countedRuns.length
     ? countedRuns.reduce((a, b) => (b.latencyMs.p95 > a.latencyMs.p95 ? b : a))
     : null;
@@ -337,12 +358,13 @@ export function renderNetwork(network, loopback) {
         ? ` The highest p95 of any counted run across the network was ${fixed(highest.latencyMs.p95, 1)} ms (\`${highest.file ?? highest.label}\`).`
         : ""
     }`,
+    ...(unmeasured.length ? ["", unmeasured.join(" ")] : []),
     "",
     integrityLine(network),
     ...(steals.length
       ? [
           "",
-          `The hypervisor took at most ${fixed(Math.max(...steals), 1)}% of either machine's CPU time in the measured window of any counted run.`,
+          `The hypervisor took at most ${fixed(Math.max(...steals), 2)}% of either machine's CPU time in the measured window of any counted run.`,
         ]
       : []),
     "",
