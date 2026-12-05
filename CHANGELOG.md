@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The load test across a real network.** `bench/run.ts` can start, sample and stop the collab server on another machine through a shell (`--server-shell`, `--server-address`, `--server-repo`) while the generator processes stay on one machine, so every latency is still read on one clock; it reads Linux's `top` and `/proc`, checks both machines for quiet, refuses a server machine at another commit, and records both machines, the round trip and the CPU stolen by the hypervisor. `apps/collab/bench/network/` sets up the two machines. Protocol addendum 7 in `docs/benchmarks.md` was committed before the first network run; the results are in `apps/collab/bench/results/network/`, and the README's Performance section has a generated block that puts them next to the loopback runs. `test/bench-network-smoke.test.ts` runs the network mode end to end with `sh -c` in place of SSH.
+
 ## [0.1.0] - 2026-11-21
 
 First release.

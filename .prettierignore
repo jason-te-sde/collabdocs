@@ -7,3 +7,5 @@ apps/web/prisma/migrations
 apps/web/next-env.d.ts
 playwright-report
 test-results
+# Written by apps/collab/bench/run.ts and committed as written.
+apps/collab/bench/results
