@@ -1,4 +1,5 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -61,7 +62,7 @@ function standIn(): { dir: string; repo: string; path: string; argv: () => strin
   mkdirSync(path.join(dir, "bin"));
   writeFileSync(
     path.join(dir, "bin/env"),
-    `#!/bin/sh\nprintf '%s\\n' "$@" >> '${dir}/argv'\nexec /usr/bin/env "$@"\n`,
+    `#!/bin/sh\necho '#call' >> '${dir}/argv'\nprintf '%s\\n' "$@" >> '${dir}/argv'\nexec /usr/bin/env "$@"\n`,
     { mode: 0o755 },
   );
   writeFileSync(
@@ -69,7 +70,8 @@ function standIn(): { dir: string; repo: string; path: string; argv: () => strin
     [
       "#!/bin/sh",
       'echo "cwd $(pwd)"',
-      "env | grep -v -e '^PATH=' -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' | sort | sed 's/^/env /'",
+      // The real env: the recording one would write into the directory again.
+      "/usr/bin/env | grep -v -e '^PATH=' -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' | sort | sed 's/^/env /'",
       "echo started",
       "exec sleep 30",
       "",
@@ -83,6 +85,19 @@ function standIn(): { dir: string; repo: string; path: string; argv: () => strin
     argv: () => readFileSync(path.join(dir, "argv"), "utf8"),
   };
 }
+
+/** Kills a stand-in and waits for it to be gone before its directory is removed. */
+async function finish(child: ChildProcess, dir: string): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+  }
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/** How many times the recording `env` ran. */
+const calls = (argv: string) => argv.split("\n").filter((line) => line === "#call").length;
 
 const alive = (pid: number) => {
   try {
@@ -112,8 +127,10 @@ describe("the server's start on the other machine", () => {
       "env SECRET=s3cr3t value $X",
     ]);
     expect(machine.argv()).not.toContain("s3cr3t");
-    child.kill("SIGKILL");
-    rmSync(machine.dir, { recursive: true, force: true });
+    // Only the server's start runs the recording env: nothing else writes into the stand-in's
+    // directory, which the test removes while the stand-in may still be running.
+    expect(calls(machine.argv())).toBe(1);
+    await finish(child, machine.dir);
   });
   it("ends the server when the connection that started it closes", async () => {
     const machine = standIn();
@@ -131,7 +148,7 @@ describe("the server's start on the other machine", () => {
     child.stdin.end();
     for (let i = 0; i < 50 && alive(pid); i += 1) await sleep(100);
     expect(alive(pid), "the server outlived the connection that started it").toBe(false);
-    rmSync(machine.dir, { recursive: true, force: true });
+    await finish(child, machine.dir);
   });
 });
 
@@ -160,8 +177,7 @@ describe("startServerProcess", () => {
     );
     expect(await pid).toBeGreaterThan(0);
     child.stdin!.end();
-    child.kill("SIGKILL");
-    rmSync(machine.dir, { recursive: true, force: true });
+    await finish(child, machine.dir);
   });
   it("resolves with the pid the script prints", async () => {
     const repo = (await sh("d=$(mktemp -d) && mkdir -p $d/apps/collab && echo $d")).stdout.trim();
@@ -173,8 +189,7 @@ describe("startServerProcess", () => {
     );
     // The stand-in "node" is whatever PATH finds first; the pid line comes before the exec.
     expect(await pid).toBeGreaterThan(0);
-    child.kill("SIGKILL");
-    await sh(`rm -rf ${shellQuote(repo)}`);
+    await finish(child, repo);
   });
 });
 
