@@ -399,11 +399,13 @@ test("a size with no counted run says why: every run invalid, the processes trie
       },
     };
   };
+  const failing = lagged("net-200-run3", 8, 94);
+  failing.verdict.failed = ["20 server warnings or errors", "7 deliveries missing after the drain"];
   const runs = [
     ...networkRuns,
     lagged("net-200-run1", 5, 93.2),
     lagged("net-200-run2", 6, 95.71),
-    lagged("net-200-run3", 8, 94),
+    failing,
   ];
   const text = renderNetwork(runs, base);
   assert.match(text, /200 editors no counted run/);
@@ -411,7 +413,17 @@ test("a size with no counted run says why: every run invalid, the processes trie
     text,
     /At 200 editors \(one-in-five\) no run counted: all 3 were invalid because the generator lagged, with 5 to 8 generator processes, and the generator machine was up to 95\.7% busy in their windows\./,
   );
+  // Failure reasons recorded in invalid runs are named, not hidden.
+  assert.match(
+    text,
+    /Of these, 1 also recorded failures: `net-200-run3\.json` \(20 server warnings or errors; 7 deliveries missing after the drain\)\./,
+  );
   assert.doesNotMatch(text, /At 50 editors/);
+  // Without failures in the invalid runs, nothing is added.
+  assert.doesNotMatch(
+    renderNetwork([...networkRuns, lagged("net-200-run1", 5, 90)], base),
+    /Of these/,
+  );
 });
 
 test("an unclean network run is named, and an invalid one does not count", () => {

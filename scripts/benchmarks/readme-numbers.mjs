@@ -336,6 +336,15 @@ export function renderNetwork(network, loopback) {
       unmeasured.push(
         `At ${editors} editors (${scenario}) no run counted: all ${runs.length} were invalid${lagged ? " because the generator lagged" : ""}, with ${fewest === most ? fewest : `${fewest} to ${most}`} generator processes${busy.length ? `, and the generator machine was up to ${fixed(Math.max(...busy), 1)}% busy in their windows` : ""}.`,
       );
+      // An invalid run says nothing about the server, but what else it recorded is named.
+      const failing = runs.filter((r) => r.verdict.failed.length > 0);
+      if (failing.length > 0) {
+        unmeasured.push(
+          `Of these, ${failing.length} also recorded failures: ${failing
+            .map((r) => `\`${r.file ?? `${r.label}.json`}\` (${r.verdict.failed.join("; ")})`)
+            .join(", ")}.`,
+        );
+      }
     }
   }
   const highest = countedRuns.length
