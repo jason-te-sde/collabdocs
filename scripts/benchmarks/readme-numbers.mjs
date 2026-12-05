@@ -301,7 +301,21 @@ export function renderNetwork(network, loopback) {
       "The network runs were not all made on the same machines and software; see the results files.",
     );
   }
-  const ping = median(countedRuns.map((r) => r.network.pingBeforeRun.avgMs));
+  // Measured before each run, so every run has one, counted or not.
+  const ping = median(network.map((r) => r.network.pingBeforeRun.avgMs));
+  const cpuOf = (runs) => median(runs.map((r) => r.server.cpuPercentOfOneCore.windowMean));
+  const cpus = [];
+  for (const scenario of ["one-in-five", "all-write"]) {
+    const parts = sizes(network, scenario).flatMap((editors) => {
+      const runs = counted(network, scenario, editors);
+      if (runs.length === 0) return [];
+      const there = counted(loopback, scenario, editors);
+      return [
+        `${editors} editors ${fixed(cpuOf(runs), 0)}%${there.length ? ` (loopback ${fixed(cpuOf(there), 0)}%)` : ""}`,
+      ];
+    });
+    if (parts.length > 0) cpus.push(`${scenario}: ${parts.join(", ")}`);
+  }
   const medians = [];
   for (const scenario of ["one-in-five", "all-write"]) {
     const parts = sizes(network, scenario).map((editors) => {
@@ -366,7 +380,7 @@ export function renderNetwork(network, loopback) {
       highest
         ? ` The highest p95 of any counted run across the network was ${fixed(highest.latencyMs.p95, 1)} ms (\`${highest.file ?? highest.label}\`).`
         : ""
-    }`,
+    }${cpus.length ? ` Median server CPU over the counted runs, as a percentage of one core, across the network and on loopback: ${cpus.join("; ")}.` : ""}`,
     ...(unmeasured.length ? ["", unmeasured.join(" ")] : []),
     "",
     integrityLine(network),

@@ -382,6 +382,25 @@ test("mutation: a changed network cell, median or ping fails; so does a changed 
   assert.ok(checkReadme(good, base, DOCS, changed).length > 0);
 });
 
+test("the network text puts the server's CPU next to loopback's, size by size", () => {
+  const busier = networkRuns.map((r) =>
+    r.parameters.writerShare === 1
+      ? r
+      : { ...r, server: { ...r.server, cpuPercentOfOneCore: { windowMean: 61.4 } } },
+  );
+  assert.match(
+    renderNetwork(busier, base),
+    /Median server CPU over the counted runs, as a percentage of one core, across the network and on loopback: one-in-five: 50 editors 61% \(loopback 48%\); all-write: 50 editors 48% \(loopback 48%\)\./,
+  );
+});
+
+test("with no counted network run the text still renders, and says so", () => {
+  const invalid = [net("net-50-run1", 50, 300, "invalid"), net("net-50-run2", 50, 300, "invalid")];
+  const text = renderNetwork(invalid, base);
+  assert.match(text, /50 editors no counted run/);
+  assert.match(text, /the median of the runs' mean ping, was 0\.50 ms/);
+});
+
 test("a size with no counted run says why: every run invalid, the processes tried, the generator machine", () => {
   const lagged = (label, processes, busy) => {
     const r = net(label, 200, 3000, "invalid");
