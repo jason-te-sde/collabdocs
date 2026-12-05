@@ -10,6 +10,12 @@ browser ── HTTPS ──> Caddy ── /socket.io/* ──> collab server (So
 
 The browser sees one origin: the web app tells it to reach the collab server at the site's own address (`COLLAB_URL`), and Caddy sends the Socket.IO path there. Both apps trust exactly one proxy hop (`TRUSTED_PROXY_HOPS`, `COLLAB_TRUSTED_PROXY_HOPS`): Caddy sets `X-Forwarded-For` to the address the connection came from, so the per-address rate limits count clients, and a client cannot choose its address by writing the header itself.
 
+That holds when Docker hands Caddy the client's own address, which Docker Engine running as root does for IPv4 with its default firewall rules. Docker Desktop, rootless Docker, and IPv6 clients on a daemon without `ip6tables` show Caddy the bridge's gateway address instead; every client then shares one address, and the per-address limits (30 sign-ins per 15 minutes by default) become one bucket for everyone. To check, keep the site open in a browser and look at the peers of port 443 inside Caddy's container: they should be your own public address, not a `172.x` one.
+
+```sh
+docker compose -f deploy/compose.yml --env-file deploy/.env exec caddy netstat -tn | grep ':443 '
+```
+
 ## What you need
 
 - A Linux server with Docker Engine and the Compose plugin, at least 2 vCPUs and 4 GB of RAM (building the web app needs most of that), and ports 80 and 443 open.
@@ -24,14 +30,18 @@ cp deploy/.env.example deploy/.env
 chmod 600 deploy/.env
 ```
 
-Fill in `deploy/.env`: `SITE_ADDRESS` (the host name, without `https://`) and four different secrets, each from `openssl rand -hex 32`. `deploy/.env` is ignored by Git; keep it on the server only.
+Fill in `deploy/.env`: `SITE_ADDRESS` (the host name, without `https://`) and four different secrets, each from `openssl rand -hex 32`. `deploy/.env` is ignored by Git; keep it on the server only. Compose refuses to start when a secret is empty, but not when one is too short or two are the same: the apps refuse those themselves (`AUTH_SECRET`, `COLLAB_TOKEN_SECRET` and `REDIS_MESSAGE_SECRET` must each be at least 32 bytes and differ from each other), the collab server by exiting at start, which `restart: unless-stopped` turns into a restart loop.
 
 ```sh
 docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
 deploy/smoke.sh "https://$(grep ^SITE_ADDRESS= deploy/.env | cut -d= -f2)"
 ```
 
-The first start builds the image (a few minutes), applies the migrations and asks Let's Encrypt for the certificate. `deploy/smoke.sh` waits for the site and checks, from the outside, that the sign-in page is served and that a WebSocket handshake on `/socket.io/` reaches the collab server.
+The first start builds the image (a few minutes), applies the migrations and asks Let's Encrypt for the certificate. `deploy/smoke.sh` waits for the site and checks, from the outside, that the sign-in page is served and that a WebSocket handshake on `/socket.io/` reaches the collab server. If it fails at the handshake, the collab server's log says why (a secret it refused, most likely):
+
+```sh
+docker compose -f deploy/compose.yml --env-file deploy/.env logs --tail 50 collab
+```
 
 ## GitHub sign-in (optional)
 
