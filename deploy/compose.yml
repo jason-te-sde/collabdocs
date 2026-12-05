@@ -1,0 +1,122 @@
+# CollabDocs on one server: PostgreSQL, Redis, the migrations, the web app, the collab
+# server, and Caddy in front with HTTPS. See docs/deploy.md.
+#
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+#
+# Every value comes from deploy/.env (copied from deploy/.env.example); nothing secret is
+# in this file. Only Caddy publishes ports.
+name: collabdocs
+
+x-app: &app
+  build:
+    context: ..
+  image: collabdocs:local
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: collabdocs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: collabdocs
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collabdocs -d collabdocs"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    # No persistence: Redis holds counters and relay messages that can be rebuilt.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["npm", "run", "db:deploy"]
+    environment:
+      DATABASE_URL: postgresql://collabdocs:${POSTGRES_PASSWORD}@postgres:5432/collabdocs
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    working_dir: /app/apps/web
+    # npm workspaces hoist the binaries to the repository root.
+    command: ["/app/node_modules/.bin/next", "start", "--port", "3000"]
+    environment:
+      DATABASE_URL: postgresql://collabdocs:${POSTGRES_PASSWORD}@postgres:5432/collabdocs
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in deploy/.env}
+      AUTH_URL: https://${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}
+      AUTH_TRUST_HOST: "true"
+      AUTH_GITHUB_ID: ${AUTH_GITHUB_ID:-}
+      AUTH_GITHUB_SECRET: ${AUTH_GITHUB_SECRET:-}
+      COLLAB_TOKEN_SECRET: ${COLLAB_TOKEN_SECRET:?set COLLAB_TOKEN_SECRET in deploy/.env}
+      REDIS_MESSAGE_SECRET: ${REDIS_MESSAGE_SECRET:?set REDIS_MESSAGE_SECRET in deploy/.env}
+      # The browser reaches the collab server on the same origin; Caddy routes /socket.io/.
+      COLLAB_URL: https://${SITE_ADDRESS}
+      MAIL_TRANSPORT: file
+      MAIL_OUTBOX_DIR: /data/mail
+      # Caddy is the one proxy in front: it sets X-Forwarded-For to the client's address.
+      TRUSTED_PROXY_HOPS: "1"
+    volumes:
+      - mail:/data/mail
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  collab:
+    <<: *app
+    working_dir: /app/apps/collab
+    command: ["node", "--import", "tsx", "src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://collabdocs:${POSTGRES_PASSWORD}@postgres:5432/collabdocs
+      REDIS_URL: redis://redis:6379
+      COLLAB_TOKEN_SECRET: ${COLLAB_TOKEN_SECRET}
+      REDIS_MESSAGE_SECRET: ${REDIS_MESSAGE_SECRET}
+      COLLAB_HOST: 0.0.0.0
+      COLLAB_PORT: "4000"
+      COLLAB_CORS_ORIGIN: https://${SITE_ADDRESS}
+      COLLAB_TRUSTED_PROXY_HOPS: "1"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+      - collab
+
+volumes:
+  postgres-data:
+  mail:
+  caddy-data:
+  caddy-config:

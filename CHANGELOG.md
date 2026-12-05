@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **The load test across a real network.** `bench/run.ts` can start, sample and stop the collab server on another machine through a shell (`--server-shell`, `--server-address`, `--server-repo`) while the generator processes stay on one machine, so every latency is still read on one clock; it reads Linux's `top` and `/proc`, checks both machines for quiet, refuses a server machine at another commit, and records both machines, the round trip and the CPU stolen by the hypervisor. `apps/collab/bench/network/` sets up the two machines. Protocol addendum 7 in `docs/benchmarks.md` was committed before the first network run; the results are in `apps/collab/bench/results/network/`, and the README's Performance section has a generated block that puts them next to the loopback runs. `test/bench-network-smoke.test.ts` runs the network mode end to end with `sh -c` in place of SSH.
+- **One-server deployment.** A `Dockerfile` for the web app, the collab server and the migrations, and `deploy/compose.yml`: PostgreSQL, Redis, a one-shot migration, both apps, and Caddy in front with HTTPS from a certificate it obtains itself. Caddy sends `/socket.io/` to the collab server and everything else to the web app, so the browser sees one origin; both apps trust one proxy hop. `deploy/smoke.sh` checks a deployment from the outside, and a CI job (`deploy`) builds the image, starts the stack and runs it. See `docs/deploy.md`.
 
 ## [0.1.0] - 2026-11-21
 
