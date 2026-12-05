@@ -1,7 +1,11 @@
 import { execFile, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {
   UsageStream,
@@ -46,21 +50,88 @@ describe("encodeEnv", () => {
   });
 });
 
-describe("serverScript", () => {
-  it("runs the server command with only the variables it was given, and says its pid first", async () => {
-    // A stand-in repository whose apps/collab "server" prints its environment.
-    const repo = (await sh("d=$(mktemp -d) && mkdir -p $d/apps/collab && echo $d")).stdout.trim();
-    const script = serverScript(repo).replace(
-      "node --import tsx src/main.ts",
-      `sh -c 'echo "env $(env | grep -v -e ^PATH= -e ^PWD= -e ^SHLVL= -e ^_= | sort | tr "\\n" " ")"; pwd'`,
-    );
-    const env = { COLLAB_PORT: "4400", SECRET: "s p a c e $X" };
-    const out = await sh(script, encodeEnv(env));
-    const [pidLine, envLine, cwd] = out.stdout.trim().split("\n");
-    expect(pidLine).toMatch(/^pid \d+$/);
-    expect(envLine).toBe("env COLLAB_PORT=4400 SECRET=s p a c e $X ");
-    expect(cwd).toMatch(/apps\/collab$/);
-    await sh(`rm -rf ${shellQuote(repo)}`);
+/**
+ * A stand-in machine: a repository whose `node` prints where it runs and the variables it
+ * was given (those the shell adds by itself left out), then waits; and an `env` that
+ * records its arguments before running the real one.
+ */
+function standIn(): { dir: string; repo: string; path: string; argv: () => string } {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "bench-remote-"));
+  mkdirSync(path.join(dir, "repo/apps/collab"), { recursive: true });
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(
+    path.join(dir, "bin/env"),
+    `#!/bin/sh\nprintf '%s\\n' "$@" >> '${dir}/argv'\nexec /usr/bin/env "$@"\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    path.join(dir, "bin/node"),
+    [
+      "#!/bin/sh",
+      'echo "cwd $(pwd)"',
+      "env | grep -v -e '^PATH=' -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' | sort | sed 's/^/env /'",
+      "echo started",
+      "exec sleep 30",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return {
+    dir,
+    repo: path.join(dir, "repo"),
+    path: `${path.join(dir, "bin")}:${process.env.PATH}`,
+    argv: () => readFileSync(path.join(dir, "argv"), "utf8"),
+  };
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("the server's start on the other machine", () => {
+  it("gives the server exactly its variables in apps/collab, says the pid first, and puts no value on a command line", async () => {
+    const machine = standIn();
+    const child = spawn("sh", ["-c", serverScript(machine.repo)], {
+      env: { PATH: machine.path, HOME: "/home/someone" },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.stdin.write(encodeEnv({ SECRET: "s3cr3t value $X", COLLAB_PORT: "4400" }));
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    for (let i = 0; i < 50 && !out.includes("started"); i += 1) await sleep(100);
+    const lines = out.trim().split("\n");
+    expect(lines[0]).toMatch(/^pid \d+$/);
+    expect(lines[1]).toMatch(/^cwd .*\/repo\/apps\/collab$/);
+    expect(lines.filter((line) => line.startsWith("env "))).toEqual([
+      "env COLLAB_PORT=4400",
+      "env SECRET=s3cr3t value $X",
+    ]);
+    expect(machine.argv()).not.toContain("s3cr3t");
+    child.kill("SIGKILL");
+    rmSync(machine.dir, { recursive: true, force: true });
+  });
+  it("ends the server when the connection that started it closes", async () => {
+    const machine = standIn();
+    const child = spawn("sh", ["-c", serverScript(machine.repo)], {
+      env: { PATH: machine.path },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.stdin.write(encodeEnv({ SECRET: "x" }));
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    for (let i = 0; i < 50 && !out.includes("started"); i += 1) await sleep(100);
+    const pid = Number(/^pid (\d+)$/m.exec(out)![1]);
+    expect(alive(pid)).toBe(true);
+    // What the server machine sees when the orchestrator, or its ssh, goes away.
+    child.stdin.end();
+    for (let i = 0; i < 50 && alive(pid); i += 1) await sleep(100);
+    expect(alive(pid), "the server outlived the connection that started it").toBe(false);
+    rmSync(machine.dir, { recursive: true, force: true });
   });
 });
 
@@ -77,6 +148,20 @@ describe("startServerProcess", () => {
     await expect(pid).rejects.toThrow(/exited with 3 before it started/);
     // Let the failed write surface, if it is going to.
     await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  it("finds the pid line after whatever a login shell prints first", async () => {
+    const machine = standIn();
+    const { child, pid } = startServerProcess(
+      ["sh", "-c", `echo 'Welcome!'; PATH='${machine.path}'; eval "$0"`],
+      machine.repo,
+      { A: "1" },
+      new PassThrough().resume(),
+      5000,
+    );
+    expect(await pid).toBeGreaterThan(0);
+    child.stdin!.end();
+    child.kill("SIGKILL");
+    rmSync(machine.dir, { recursive: true, force: true });
   });
   it("resolves with the pid the script prints", async () => {
     const repo = (await sh("d=$(mktemp -d) && mkdir -p $d/apps/collab && echo $d")).stdout.trim();

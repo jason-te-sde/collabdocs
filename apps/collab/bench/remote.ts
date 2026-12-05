@@ -32,17 +32,26 @@ export function encodeEnv(env: Record<string, string>): string {
 /**
  * Starts the collab server in `<repoDir>/apps/collab` with exactly the variables read from
  * stdin (and the PATH of the machine), the command of `npm run start` without wrappers.
- * Prints `pid <n>` first; the server keeps that pid, because the shell execs into it.
+ * Prints `pid <n>` first; the server keeps that pid, because the shells exec into it.
+ *
+ * The values are exported by a shell that `env -i` starts with nothing but PATH, so they
+ * are never arguments of any process. The rest of stdin stays open for the server's life:
+ * when it closes (the orchestrator stopped, died, or lost its ssh connection) a watcher
+ * stops the server, so a server is never left behind on the other machine.
  */
 export function serverScript(repoDir: string): string {
-  return [
+  const inside = [
     "set -e",
-    "set --",
-    'while IFS= read -r line && [ -n "$line" ]; do set -- "$@" "$line"; done',
+    'while IFS= read -r line && [ -n "$line" ]; do export "$line"; done',
     `cd ${shellQuote(repoDir)}/apps/collab`,
     'echo "pid $$"',
-    'exec env -i "PATH=$PATH" "$@" node --import tsx src/main.ts',
+    // A background job's stdin is /dev/null in a shell without job control, so the watcher
+    // is handed the real one on fd 3.
+    "exec 3<&0",
+    "(cat <&3 >/dev/null; kill -TERM $$ 2>/dev/null) &",
+    "exec node --import tsx src/main.ts </dev/null 3<&-",
   ].join("\n");
+  return `exec env -i "PATH=$PATH" sh -c ${shellQuote(inside)}`;
 }
 
 /**
@@ -55,6 +64,7 @@ export function startServerProcess(
   repoDir: string,
   env: Record<string, string>,
   log: Writable,
+  timeoutMs = 60_000,
 ): { child: ChildProcess; pid: Promise<number> } {
   const child = spawn(prefix[0]!, [...prefix.slice(1), serverScript(repoDir)], {
     stdio: ["pipe", "pipe", "pipe"],
@@ -63,21 +73,33 @@ export function startServerProcess(
   // A shell that ends before it has read its input (ssh that cannot connect, say) makes the
   // write fail with EPIPE; its exit is what reports the failure, below.
   child.stdin!.on("error", () => {});
-  child.stdin!.end(encodeEnv(env));
+  // Left open: closing it is what stops the server (see serverScript).
+  child.stdin!.write(encodeEnv(env));
   const pid = new Promise<number>((resolve, reject) => {
     let text = "";
+    const done = () => {
+      clearTimeout(timer);
+      child.stdout!.off("data", onData);
+      child.off("exit", onExit);
+      child.stdout!.resume();
+    };
+    // A login shell may print something first; the pid line is the one that matters.
     const onData = (chunk: Buffer) => {
       text += chunk.toString("utf8");
-      const line = /^pid (\d+)\n/.exec(text);
+      const line = /^pid (\d+)$/m.exec(text);
       if (line) {
-        child.stdout!.off("data", onData);
-        child.off("exit", onExit);
-        child.stdout!.resume();
+        done();
         resolve(Number(line[1]));
       }
     };
-    const onExit = (code: number | null) =>
+    const onExit = (code: number | null) => {
+      done();
       reject(new Error(`the collab server exited with ${code} before it started`));
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new Error(`no pid from the server's shell within ${timeoutMs} ms`));
+    }, timeoutMs);
     child.stdout!.on("data", onData);
     child.once("exit", onExit);
   });

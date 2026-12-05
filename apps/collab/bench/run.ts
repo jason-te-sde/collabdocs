@@ -249,7 +249,13 @@ function startRemoteSampler(
   children.push(child);
   child.stdout!.setEncoding("utf8");
   child.stdout!.on("data", (chunk: string) => {
-    for (const sample of stream.push(chunk)) usage.push({ at: nowMs(), ...sample });
+    try {
+      for (const sample of stream.push(chunk)) usage.push({ at: nowMs(), ...sample });
+    } catch (error) {
+      // An unreadable stream ends the sampling; the window check below reports it.
+      console.error(`the server sampler failed: ${String(error)}`);
+      child.kill("SIGTERM");
+    }
   });
   return stream;
 }
@@ -676,7 +682,8 @@ async function main(): Promise<void> {
 }
 
 async function shutdown(): Promise<void> {
-  // A server on another machine does not end with the shell that started it.
+  // A server on another machine is also stopped by its watcher when this process's end of
+  // the connection closes (bench/remote.ts); this stops it at once and reports a failure.
   if (serverShell && remoteServerPid !== null) {
     await stopRemoteServer(serverShell, remoteServerPid).catch((error: unknown) =>
       console.error(`could not stop the collab server on the server machine: ${String(error)}`),
@@ -686,6 +693,19 @@ async function shutdown(): Promise<void> {
   await sleep(500);
   for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
   if (tmp) rmSync(tmp, { recursive: true, force: true });
+}
+
+// Interrupted (Ctrl-C, a closed terminal, a kill): the same cleanup as a failed run.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.once(signal, () => {
+    console.error(`interrupted by ${signal}; cleaning up`);
+    void (async () => {
+      await removeFixture(pool).catch(() => {});
+      await pool.end().catch(() => {});
+      await shutdown();
+      process.exit(130);
+    })();
+  });
 }
 
 main().then(
