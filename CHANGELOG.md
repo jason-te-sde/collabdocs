@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **One-server deployment.** A `Dockerfile` for the web app, the collab server and the migrations, and `deploy/compose.yml`: PostgreSQL, Redis, a one-shot migration, both apps, and Caddy in front with HTTPS from a certificate it obtains itself. Caddy sends `/socket.io/` to the collab server and everything else to the web app, so the browser sees one origin; both apps trust one proxy hop. `deploy/smoke.sh` checks a deployment from the outside, and a CI job (`deploy`) builds the image, starts the stack and runs it. See `docs/deploy.md`.
+
 ## [0.1.0] - 2026-11-21
 
 First release.

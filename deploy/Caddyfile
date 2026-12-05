@@ -1,0 +1,15 @@
+# One origin for the browser: the collab server's Socket.IO path goes to the collab
+# server, everything else to the web app. Caddy obtains and renews the certificate for
+# SITE_ADDRESS itself (for "localhost" it uses its own local authority).
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	@collab path /socket.io/*
+	handle @collab {
+		reverse_proxy collab:4000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

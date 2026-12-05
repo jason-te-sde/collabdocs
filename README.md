@@ -155,19 +155,26 @@ To measure again, see [Reproducing](docs/benchmarks.md#reproducing).
 
 ## Layout
 
-| Path                 | What it is                                                                                                                                                                                            |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`           | Next.js app: pages, Auth.js, the REST API, the Prisma schema and migrations                                                                                                                           |
-| `apps/collab`        | The Socket.IO collaboration server; `bench/` holds the load test and its committed results                                                                                                            |
-| `packages/shared`    | Role rules (`can`), the collaboration token signer and verifier, shared types                                                                                                                         |
-| `docs/design`        | Decision records                                                                                                                                                                                      |
-| `docs/benchmarks.md` | What the latency claim means, the measurement protocol, and how to repeat it                                                                                                                          |
-| `docs/images`        | README screenshots, produced by the e2e tests                                                                                                                                                         |
-| `scripts`            | `preflight.sh`, the hygiene check, `lighthouse/` (the Lighthouse job's seed, auth and summary scripts), `benchmarks/` (the README numbers check) and `docker/` (the test database for docker-compose) |
-| `lighthouserc.cjs`   | Lighthouse CI configuration: the pages, the thresholds, the desktop and mobile presets                                                                                                                |
-| `docker-compose.yml` | PostgreSQL 17 and Redis 7 for development                                                                                                                                                             |
+| Path                   | What it is                                                                                                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`             | Next.js app: pages, Auth.js, the REST API, the Prisma schema and migrations                                                                                                                           |
+| `apps/collab`          | The Socket.IO collaboration server; `bench/` holds the load test and its committed results                                                                                                            |
+| `packages/shared`      | Role rules (`can`), the collaboration token signer and verifier, shared types                                                                                                                         |
+| `docs/design`          | Decision records                                                                                                                                                                                      |
+| `docs/benchmarks.md`   | What the latency claim means, the measurement protocol, and how to repeat it                                                                                                                          |
+| `docs/images`          | README screenshots, produced by the e2e tests                                                                                                                                                         |
+| `scripts`              | `preflight.sh`, the hygiene check, `lighthouse/` (the Lighthouse job's seed, auth and summary scripts), `benchmarks/` (the README numbers check) and `docker/` (the test database for docker-compose) |
+| `lighthouserc.cjs`     | Lighthouse CI configuration: the pages, the thresholds, the desktop and mobile presets                                                                                                                |
+| `docker-compose.yml`   | PostgreSQL 17 and Redis 7 for development                                                                                                                                                             |
+| `Dockerfile`, `deploy` | The production image and the one-server deployment: Docker Compose with Caddy for HTTPS, and a smoke check ([docs/deploy.md](docs/deploy.md))                                                         |
 
 The workspaces are managed with **npm workspaces**, not pnpm: the machine this was built on has neither pnpm nor corepack, and nothing here needs more than npm offers.
+
+## Deploy
+
+The whole application runs on one server with Docker Compose: PostgreSQL, Redis, the web app, the collab server, and Caddy in front, which serves HTTPS and gives the browser one origin for both apps. [docs/deploy.md](docs/deploy.md) has the steps. CI builds the image, starts the stack and checks it through Caddy on every push.
+
+**Live instance:** [143-110-225-120.sslip.io](https://143-110-225-120.sslip.io), deployed this way on one small cloud server.
 
 ## Run it locally
 

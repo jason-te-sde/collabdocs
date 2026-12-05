@@ -178,6 +178,45 @@ jobs:
             apps/web/test-results
           retention-days: 7
 
+  # The deployment of docs/deploy.md: the image, the whole stack behind Caddy, checked from
+  # outside through Caddy as deploy/smoke.sh does after a real deployment. For "localhost"
+  # Caddy uses its own local authority, hence --insecure.
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: The example file alone is refused (every secret must be set)
+        run: |
+          if docker compose -f deploy/compose.yml --env-file deploy/.env.example config >/dev/null 2>&1; then
+            echo "compose accepted deploy/.env.example with empty secrets" >&2
+            exit 1
+          fi
+      - name: A throwaway deploy/.env
+        run: |
+          umask 077
+          {
+            echo "SITE_ADDRESS=localhost"
+            for v in POSTGRES_PASSWORD AUTH_SECRET COLLAB_TOKEN_SECRET REDIS_MESSAGE_SECRET; do
+              echo "$v=$(openssl rand -hex 32)"
+            done
+          } > deploy/.env
+      - name: Build the image and start the stack
+        run: docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+      - name: Through Caddy, the sign-in page and a handshake with the collab server
+        run: deploy/smoke.sh https://localhost --insecure
+      - name: The migration finished and every other service is running
+        run: |
+          docker compose -f deploy/compose.yml --env-file deploy/.env ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | tee services.txt
+          grep -qx "migrate exited 0" services.txt
+          for s in postgres redis web collab caddy; do grep -q "^$s running" services.txt; done
+      - name: Logs
+        if: failure()
+        run: docker compose -f deploy/compose.yml --env-file deploy/.env logs --tail 200
+      - name: Take it down
+        if: always()
+        run: docker compose -f deploy/compose.yml --env-file deploy/.env down -v
+
   # Lighthouse CI: a production build, the collab server, PostgreSQL and Redis,
   # three pages (sign-in, the document list, the editor), three runs each, once
   # with the desktop preset and once with Lighthouse's default mobile emulation.
