@@ -3,11 +3,13 @@ import { test } from "node:test";
 import {
   END,
   GOAL_TWO_MIN_EDITORS,
+  NETWORK_START,
   START,
   TEXT_END,
   TEXT_START,
   checkReadme,
   normalizeTable,
+  renderNetwork,
   renderTable,
   renderText,
   withBlocks,
@@ -291,6 +293,174 @@ test("goal 2's minimum size is a constant of its own, and the text is built from
     renderText(base),
     new RegExp(`Goal 2 \\(${GOAL_TWO_MIN_EDITORS} or more editors on one document at once`),
   );
+});
+
+/** A network run: a loopback run with the fields Addendum 7 adds. */
+const net = (label, editors, p95, status = "valid", { share = 0.2, ping = 0.5, steal = 0 } = {}) =>
+  run(label, editors, p95, status, {
+    share,
+    meter: true,
+    extra: {
+      machine: { cpu: "Xeon 8168", cores: 4, ramGiB: 8, platform: "Linux 6.8.0 x64" },
+      services: { postgres: "17.12 (Ubuntu 17.12-1.pgdg24.04+1)", redis: "8.12.0" },
+      serverMachine: {
+        commit: "a".repeat(40),
+        dirty: false,
+        nodeVersion: "v25.6.1",
+        machine: { cpu: "Xeon 8358", cores: 4, ramGiB: 8, platform: "Linux 6.8.0 x64" },
+      },
+      network: {
+        pingBeforeRun: {
+          transmitted: 20,
+          received: 20,
+          minMs: 0.3,
+          avgMs: ping,
+          maxMs: 2,
+          mdevMs: 0.1,
+        },
+        cpuInWindow: {
+          machine: { busyPercent: 40, stealPercent: steal },
+          serverMachine: { busyPercent: 20, stealPercent: 0 },
+        },
+      },
+    },
+  });
+const networkRuns = [
+  net("net-50-run1", 50, 8.25),
+  net("net-50-run2", 50, 8.5, "valid", { ping: 0.61 }),
+  net("net-50-run3", 50, 9.75, "valid", { ping: 0.7, steal: 0.25 }),
+  net("net-allwrite-50-run1", 50, 14, "valid", { share: 1 }),
+];
+const readmeWithNetwork = () =>
+  withBlocks("# T\n\n## Performance\n\nSee the protocol.\n", base, networkRuns);
+
+test("a README made from the loopback and the network results passes", () => {
+  assert.deepEqual(checkReadme(readmeWithNetwork(), base, DOCS, networkRuns), []);
+});
+
+test("without network results no network block is needed; with them it is", () => {
+  assert.deepEqual(checkReadme(readme(), base, DOCS, []), []);
+  const problems = checkReadme(readme(), base, DOCS, networkRuns);
+  assert.ok(problems.some((p) => p.includes(NETWORK_START)));
+});
+
+test("the network text puts each size's median p95 next to loopback's", () => {
+  const text = renderNetwork(networkRuns, base);
+  assert.match(text, /one-in-five: 50 editors 8\.5 ms \(loopback 8\.1 ms\)/);
+  assert.match(text, /all-write: 50 editors 14\.0 ms \(loopback 12\.0 ms\)/);
+  assert.match(
+    text,
+    /round trip between the machines, the median of the runs' mean ping, was 0\.61 ms/,
+  );
+  assert.match(text, /Xeon 8358, 4 cores and 8 GB of RAM/);
+  assert.match(text, /Xeon 8168, 4 cores and 8 GB of RAM/);
+  assert.match(text, /PostgreSQL 17\.12 and Redis 8\.12\.0/);
+  assert.match(text, /highest p95 of any counted run across the network was 14\.0 ms/);
+  assert.match(text, /at most 0\.25% of either machine's CPU time/);
+  assert.match(
+    text,
+    /\| `net-50-run2\.json` \| one-in-five \| 50 \(10 typing\) \| 2\.0 \| 8\.5 \|/,
+  );
+  assert.match(text, /\| 0\.61 \|/);
+});
+
+test("mutation: a changed network cell, median or ping fails; so does a changed network file", () => {
+  const good = readmeWithNetwork();
+  for (const [from, to] of [
+    ["| 8.5 ", "| 8.4 "],
+    ["50 editors 8.5 ms (loopback", "50 editors 8.6 ms (loopback"],
+    ["was 0.61 ms", "was 0.16 ms"],
+    ["(loopback 8.1 ms)", "(loopback 8.2 ms)"],
+  ]) {
+    assert.ok(good.includes(from), from);
+    assert.ok(checkReadme(good.replace(from, to), base, DOCS, networkRuns).length > 0, from);
+  }
+  const changed = networkRuns.map((r) =>
+    // 8.25 prints as 8.3 at one decimal; 8.4 prints differently.
+    r.label === "net-50-run1" ? { ...r, latencyMs: { ...r.latencyMs, p95: 8.4 } } : r,
+  );
+  assert.ok(checkReadme(good, base, DOCS, changed).length > 0);
+});
+
+test("the network text puts the server's CPU next to loopback's, size by size", () => {
+  const busier = networkRuns.map((r) =>
+    r.parameters.writerShare === 1
+      ? r
+      : { ...r, server: { ...r.server, cpuPercentOfOneCore: { windowMean: 61.4 } } },
+  );
+  assert.match(
+    renderNetwork(busier, base),
+    /Median server CPU over the counted runs, as a percentage of one core, across the network and on loopback: one-in-five: 50 editors 61% \(loopback 48%\); all-write: 50 editors 48% \(loopback 48%\)\./,
+  );
+});
+
+test("with no counted network run the text still renders, and says so", () => {
+  const invalid = [net("net-50-run1", 50, 300, "invalid"), net("net-50-run2", 50, 300, "invalid")];
+  const text = renderNetwork(invalid, base);
+  assert.match(text, /50 editors no counted run/);
+  assert.match(text, /the median of the runs' mean ping, was 0\.50 ms/);
+});
+
+test("a size with no counted run says why: every run invalid, the processes tried, the generator machine", () => {
+  const lagged = (label, processes, busy) => {
+    const r = net(label, 200, 3000, "invalid");
+    return {
+      ...r,
+      parameters: { ...r.parameters, generatorProcesses: processes },
+      network: {
+        ...r.network,
+        cpuInWindow: { ...r.network.cpuInWindow, machine: { busyPercent: busy, stealPercent: 0 } },
+      },
+      verdict: {
+        status: "invalid",
+        invalid: ["generator event-loop delay p99 204.19 ms is above 10.00 ms"],
+        failed: [],
+      },
+    };
+  };
+  const failing = lagged("net-200-run3", 8, 94);
+  failing.verdict.failed = ["20 server warnings or errors", "7 deliveries missing after the drain"];
+  const runs = [
+    ...networkRuns,
+    lagged("net-200-run1", 5, 93.2),
+    lagged("net-200-run2", 6, 95.71),
+    failing,
+  ];
+  const text = renderNetwork(runs, base);
+  assert.match(text, /200 editors no counted run/);
+  assert.match(
+    text,
+    /At 200 editors \(one-in-five\) no run counted: all 3 were invalid because the generator lagged, with 5 to 8 generator processes, and the generator machine was up to 95\.7% busy in their windows\./,
+  );
+  // Failure reasons recorded in invalid runs are named, not hidden.
+  assert.match(
+    text,
+    /Of these, 1 also recorded failures: `net-200-run3\.json` \(20 server warnings or errors; 7 deliveries missing after the drain\)\./,
+  );
+  assert.doesNotMatch(text, /At 50 editors/);
+  // Without failures in the invalid runs, nothing is added.
+  assert.doesNotMatch(
+    renderNetwork([...networkRuns, lagged("net-200-run1", 5, 90)], base),
+    /Of these/,
+  );
+});
+
+test("an unclean network run is named, and an invalid one does not count", () => {
+  const runs = [
+    ...networkRuns,
+    net("net-50-run4", 50, 300, "invalid"),
+    {
+      ...net("net-100-run1", 100, 9),
+      verdict: { status: "failed", invalid: [], failed: ["1 disconnects during the run"] },
+    },
+  ];
+  const text = renderNetwork(runs, base);
+  assert.match(
+    text,
+    /Not every counted run was clean: `net-100-run1` \(1 disconnects during the run\)/,
+  );
+  assert.match(text, /highest p95 of any counted run across the network was 14\.0 ms/);
+  assert.match(text, /\| `net-50-run4\.json` \|.*\| invalid \|/);
 });
 
 test("the setup names what Redis does, not an adapter", () => {
