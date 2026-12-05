@@ -3,6 +3,8 @@
  * shell (`ssh <host>`, or `sh -c` for this machine), and the readers of what they print.
  * See "Addendum 7" of docs/benchmarks.md.
  */
+import { spawn, type ChildProcess } from "node:child_process";
+import type { Writable } from "node:stream";
 import { cpuSeconds, parseProcUsage } from "./machine";
 
 /** Quotes a string for a POSIX shell. */
@@ -41,6 +43,45 @@ export function serverScript(repoDir: string): string {
     'echo "pid $$"',
     'exec env -i "PATH=$PATH" "$@" node --import tsx src/main.ts',
   ].join("\n");
+}
+
+/**
+ * Starts `serverScript(repoDir)` through a shell prefix, hands it `env` on stdin and sends
+ * its stderr to `log`. `pid` resolves with the server's pid on the other machine, or
+ * rejects if the shell ends first.
+ */
+export function startServerProcess(
+  prefix: readonly string[],
+  repoDir: string,
+  env: Record<string, string>,
+  log: Writable,
+): { child: ChildProcess; pid: Promise<number> } {
+  const child = spawn(prefix[0]!, [...prefix.slice(1), serverScript(repoDir)], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stderr!.pipe(log);
+  // A shell that ends before it has read its input (ssh that cannot connect, say) makes the
+  // write fail with EPIPE; its exit is what reports the failure, below.
+  child.stdin!.on("error", () => {});
+  child.stdin!.end(encodeEnv(env));
+  const pid = new Promise<number>((resolve, reject) => {
+    let text = "";
+    const onData = (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+      const line = /^pid (\d+)\n/.exec(text);
+      if (line) {
+        child.stdout!.off("data", onData);
+        child.off("exit", onExit);
+        child.stdout!.resume();
+        resolve(Number(line[1]));
+      }
+    };
+    const onExit = (code: number | null) =>
+      reject(new Error(`the collab server exited with ${code} before it started`));
+    child.stdout!.on("data", onData);
+    child.once("exit", onExit);
+  });
+  return { child, pid };
 }
 
 /**

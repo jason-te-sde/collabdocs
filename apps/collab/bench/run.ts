@@ -46,12 +46,11 @@ import {
 import {
   UsageStream,
   checkSameCommit,
-  encodeEnv,
   parsePing,
   refuseIfAnswering,
   samplerScript,
-  serverScript,
   shellQuote,
+  startServerProcess,
 } from "./remote";
 import { measureSkew } from "./skew";
 import { summarize } from "./stats";
@@ -227,30 +226,14 @@ async function startRemoteServer(
   shell: Shell,
   logFile: string,
 ): Promise<{ child: ChildProcess; pid: number }> {
-  const child = spawn(shell.prefix[0]!, [...shell.prefix.slice(1), serverScript(serverRepo)], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const { child, pid } = startServerProcess(
+    shell.prefix,
+    serverRepo,
+    serverEnv(),
+    createWriteStream(logFile),
+  );
   children.push(child);
-  child.stderr!.pipe(createWriteStream(logFile));
-  child.stdin!.end(encodeEnv(serverEnv()));
-  const pid = await new Promise<number>((resolve, reject) => {
-    let text = "";
-    const onData = (chunk: Buffer) => {
-      text += chunk.toString("utf8");
-      const line = /^pid (\d+)\n/.exec(text);
-      if (line) {
-        child.stdout!.off("data", onData);
-        child.off("exit", onExit);
-        resolve(Number(line[1]));
-      }
-    };
-    const onExit = (code: number | null) =>
-      reject(new Error(`the collab server exited with ${code} before it started`));
-    child.stdout!.on("data", onData);
-    child.once("exit", onExit);
-  });
-  child.stdout!.resume();
-  return { child, pid };
+  return { child, pid: await pid };
 }
 
 /** Samples the server at the other end of `shell` once a second, stamped on arrival. */

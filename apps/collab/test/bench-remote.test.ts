@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
   UsageStream,
@@ -11,6 +12,7 @@ import {
   samplerScript,
   serverScript,
   shellQuote,
+  startServerProcess,
 } from "../bench/remote";
 
 const sh = (script: string, stdin = ""): Promise<{ code: number; stdout: string }> =>
@@ -18,6 +20,8 @@ const sh = (script: string, stdin = ""): Promise<{ code: number; stdout: string 
     const child = execFile("sh", ["-c", script], (error, stdout) =>
       resolve({ code: error ? Number(error.code ?? 1) : 0, stdout }),
     );
+    // A script that exits before reading its input makes this write fail with EPIPE.
+    child.stdin!.on("error", () => {});
     child.stdin!.end(stdin);
   });
 
@@ -56,6 +60,35 @@ describe("serverScript", () => {
     expect(pidLine).toMatch(/^pid \d+$/);
     expect(envLine).toBe("env COLLAB_PORT=4400 SECRET=s p a c e $X ");
     expect(cwd).toMatch(/apps\/collab$/);
+    await sh(`rm -rf ${shellQuote(repo)}`);
+  });
+});
+
+describe("startServerProcess", () => {
+  it("reports a shell that ends before reading the variables, without an unhandled write error", async () => {
+    // More than a pipe buffer of input, and a shell that exits without reading any of it:
+    // writing the rest then fails with EPIPE, which must not escape as an uncaught error.
+    const { pid } = startServerProcess(
+      ["sh", "-c", "exit 3"],
+      "/nowhere",
+      { BIG: "x".repeat(1 << 20) },
+      new PassThrough().resume(),
+    );
+    await expect(pid).rejects.toThrow(/exited with 3 before it started/);
+    // Let the failed write surface, if it is going to.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  it("resolves with the pid the script prints", async () => {
+    const repo = (await sh("d=$(mktemp -d) && mkdir -p $d/apps/collab && echo $d")).stdout.trim();
+    const { child, pid } = startServerProcess(
+      ["sh", "-c"],
+      repo,
+      { A: "1" },
+      new PassThrough().resume(),
+    );
+    // The stand-in "node" is whatever PATH finds first; the pid line comes before the exec.
+    expect(await pid).toBeGreaterThan(0);
+    child.kill("SIGKILL");
     await sh(`rm -rf ${shellQuote(repo)}`);
   });
 });
