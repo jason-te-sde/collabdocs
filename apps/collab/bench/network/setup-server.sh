@@ -67,14 +67,16 @@ CONF
 DATABASE_URL=postgresql://bench:$pg_password@$ADDRESS:5432/collabdocs_bench
 REDIS_URL=redis://:$redis_password@$ADDRESS:6379
 ENV
-  # The same services by loopback, for a generator in another region: it reaches them
-  # through an SSH tunnel to these ports, so the same URLs work on both machines
-  # (Addendum 8).
-  cat >/root/bench-urls-loopback.env <<ENV
-DATABASE_URL=postgresql://bench:$pg_password@127.0.0.1:5432/collabdocs_bench
-REDIS_URL=redis://:$redis_password@127.0.0.1:6379
-ENV
 fi
+
+# The same services by loopback, for a generator in another region: it reaches them through
+# an SSH tunnel to these ports, so the same URLs work on both machines (Addendum 8). Written
+# on every run, so a machine set up before the file existed gets it too.
+sed "s/@$ADDRESS:/@127.0.0.1:/" /root/bench-urls.env >/root/bench-urls-loopback.env
+grep -q "@$ADDRESS:" /root/bench-urls-loopback.env && {
+  echo "could not derive the loopback URLs from /root/bench-urls.env" >&2
+  exit 1
+}
 
 install_dependencies
 set -a
