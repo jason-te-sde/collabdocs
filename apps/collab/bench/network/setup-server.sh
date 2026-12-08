@@ -7,7 +7,9 @@
 #   bash apps/collab/bench/network/setup-server.sh <private-address>
 #
 # Writes /root/bench-urls.env (DATABASE_URL and REDIS_URL with generated passwords, mode 600),
-# which the generator machine needs too. The passwords are never printed.
+# which the generator machine needs too, and /root/bench-urls-loopback.env, the same by
+# 127.0.0.1, for a generator that reaches them through an SSH tunnel. The passwords are
+# never printed.
 set -euo pipefail
 
 ADDRESS=${1:?usage: setup-server.sh <private-address>}
@@ -66,6 +68,15 @@ DATABASE_URL=postgresql://bench:$pg_password@$ADDRESS:5432/collabdocs_bench
 REDIS_URL=redis://:$redis_password@$ADDRESS:6379
 ENV
 fi
+
+# The same services by loopback, for a generator in another region: it reaches them through
+# an SSH tunnel to these ports, so the same URLs work on both machines (Addendum 8). Written
+# on every run, so a machine set up before the file existed gets it too.
+sed "s/@$ADDRESS:/@127.0.0.1:/" /root/bench-urls.env >/root/bench-urls-loopback.env
+grep -q "@$ADDRESS:" /root/bench-urls-loopback.env && {
+  echo "could not derive the loopback URLs from /root/bench-urls.env" >&2
+  exit 1
+}
 
 install_dependencies
 set -a

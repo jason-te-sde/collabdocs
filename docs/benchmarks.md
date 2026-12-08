@@ -142,6 +142,25 @@ node --import tsx bench/run.ts --editors 50 --label net-50-run1 \
 
 The file is written to `apps/collab/bench/results/network/net-50-run1.json`.
 
+### Across the public internet (Addendum 8)
+
+The same two scripts, with the machines in two regions. On the server machine, also open the collab port to the generator machine:
+
+```sh
+bash /root/collabdocs/apps/collab/bench/network/open-collab-port.sh <generator public address>
+```
+
+Copy the server machine's `/root/bench-urls-loopback.env` to the generator machine's `/root/bench-urls.env`, and open the SSH connection with a tunnel to PostgreSQL and Redis before the runs:
+
+```sh
+ssh -fNM -o ControlPath=/root/.ssh/cm-%C -o ControlPersist=yes \
+  -L 127.0.0.1:5432:127.0.0.1:5432 -L 127.0.0.1:6379:127.0.0.1:6379 root@<server public address>
+node --import tsx bench/run.ts --editors 50 --label wan-50-run1 \
+  --server-shell "ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@<server public address>" \
+  --server-address <server public address> --server-repo /root/collabdocs \
+  --out apps/collab/bench/results/wan/wan-50-run1.json
+```
+
 ## Convergence test
 
 `apps/collab/test/convergence.test.ts` is a fast-check property test against a real collab server. Three clients make random inserts, deletes and formatting changes (bold, on and off) on one `Y.Text` and insert and delete paragraphs in a `Y.XmlFragment`, hold their updates back and release them late, in random order and sometimes twice, apply what the server relays to them late and in random order, pause for random times, and go offline and come back through a new handshake. At the end they must all hold the same Yjs state as the database, the same text and the same formatting, and every token that was typed and not deleted must be in the text exactly once. It runs with `npm test` in about five seconds. A failure prints the seed and the run count; `FC_SEED=<seed> FC_RUNS=<runs> npx vitest run test/convergence.test.ts` repeats the same operations (the timing is real, so a failure that depends on timing may need a few tries).
@@ -224,7 +243,27 @@ The results made on `127e75b` stand for the release. The changes after them (the
 
 **Not measured.** Any path over the Internet: a user's own connection adds its round trip to every delivery, and the data-center round trip here is a fraction of a millisecond. TLS, proxies and load balancers. Machines of another size or another provider.
 
+### Addendum 8: the runs repeated coast to coast, over the public internet
+
+**Why.** Addendum 7 measured across a data center's private network, with a round trip well under a millisecond. Users connect over the public internet, often from far away, and the README listed that path as not measured. This addendum measures the same scenarios with the clients on the east coast of the United States and the server on the west coast. It was committed before the first measured run across the two regions.
+
+**The machines.** Two DigitalOcean CPU-Optimized `c-4` Droplets as in Addendum 7 (4 dedicated vCPUs, 8 GiB, Ubuntu 24.04): the server machine in `sfo2` (San Francisco) and the generator machine in `nyc1` (New York). They are set up by the same scripts from a clone at the commit under test, with the same Node, and PostgreSQL 17 and Redis 8 from the same packages.
+
+**The path.** The editors connect to the server machine's public address (`http://<public address>:4400`), across the public internet between the two regions, with no TLS, proxy or load balancer in the path. A host firewall on the server machine (`apps/collab/bench/network/open-collab-port.sh`) admits SSH, and the collab port from the generator machine only. The orchestrator drives the server over SSH to its public address as in Addendum 7, and reaches PostgreSQL and Redis through an SSH tunnel to their loopback ports (`/root/bench-urls-loopback.env`), so the same URLs serve the server process and the orchestrator and neither service is exposed. The tunnel carries the fixture before a run and the read-back after it, nothing during the window.
+
+**The sizes.** 50 and 100 editors with one in five typing, and 50 with every editor typing: three runs each, in rounds (50, 100, all-write 50, then again twice). 200 editors with one in five typing and 100 with every editor typing are left out: Addendum 7 found them not measurable with one generator machine of this size, because the generator machine ran out of CPU, which a longer path does not change.
+
+**Everything else is as in Addendum 7:** the sample (writer and receiver on the generator machine, both timestamps from its clock, two crossings of the path per sample), the statistic, the quiet-machine rule on both machines, the rules for an invalid and a failed run (including one more generator process when the generator lags, up to 8), the default limits, and the fields recorded. The ping before each run is now the round trip across the continent; the README puts it next to each run's p50, p95 and p99. Results files are in `apps/collab/bench/results/wan/`, named `wan-<size>-run<k>.json` and `wan-allwrite-50-run<k>.json`.
+
+**What it supports.** The README's claim stays defined on loopback. These runs show what a user far from the server sees: the sync latency including the path across the continent, twice. They say nothing about any particular user's own connection (a home or mobile network adds its own delay), and the TLS and proxy of a deployment (`docs/deploy.md`) are not in the path.
+
+**Checked before this addendum.** One unmeasured run of 20 editors and 8 seconds across the two regions, to exercise the firewall and the tunnel; its output was thrown away, and no parameter above was chosen or changed because of it.
+
 ### Notes that do not change any measurement
+
+- **The generator rule in the runs across the public internet (Addendum 8).** The rounds were made as written, every size with its starting number of generator processes (`run1` to `run3`). The three runs at 50 editors with every editor typing were invalid because the generator lagged (event-loop p99 12 to 16 ms against the 10 ms limit), so that size was made again after the rounds with one more process, 3 instead of 2: `wan-allwrite-50-run4` to `run6`, all three valid. The invalid runs stay in the folder and the README's table, marked.
+- **The round trip of Addendum 8 is ICMP's.** The ping before every run gave 74.4 ms at least and 74.7 ms on average, but the fastest delivery of every run took 61.9 to 62.8 ms, and a delivery crosses the path twice: the TCP path the editors use was about 12 ms faster than the ICMP round trip. The README reports the ping as measured; it is a reference for the distance, not the transport's own round trip.
+- **What crosses the continent during the window in Addendum 8.** The tunnel to PostgreSQL and Redis carries nothing then, but the SSH connection that holds it also carries, as in Addendum 7, the server's once-a-second samples and its log, and the two reads of each machine's CPU at the window's edges.
 
 - **The generator rule in the network runs (Addendum 7).** The rounds were made as written, every size with its starting number of generator processes (`run1` to `run3`). Each size whose runs were invalid because the generator lagged was then made again after the rounds, with one more process at a time up to 8: `net-200-run4` to `net-200-run6` with 6 to 8 processes, `net-allwrite-100-run4` to `net-allwrite-100-run8` with 4 to 8. All of them were invalid too, so those two sizes are not measurable with one generator machine. That machine has 4 vCPUs, so beyond four the processes share the same cores; the rule was applied as written all the same.
 - **The server start across the network, after the runs.** The network runs were made with the first version of `bench/remote.ts`, in which the server's variables (the generated secrets and the database and Redis URLs) were briefly arguments of `env` on the server machine. The review of the branch found it, and the start now hands them to a shell that exports them, so they are on no command line; it also stops the server when the orchestrator's connection closes, which the first version did only when the orchestrator ended normally. Neither change touches what is measured.
