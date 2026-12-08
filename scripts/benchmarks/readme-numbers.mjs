@@ -10,15 +10,17 @@
 //                      goal-2 verdict and the medians by size
 //   performance-table  one row per run, the verdict on the claim, and which instrument
 //                      measured the generator lag in which runs
-//   network            when results/network/ has files (Addendum 7): the two machines, the
-//                      round trip, the medians next to loopback's, integrity, and a table
+//   network, wan       one block per entry of SETTINGS whose folder of results has files
+//                      (results/network/, Addendum 7; results/wan/, Addendum 8): the two
+//                      machines, the round trip, the medians next to loopback's, the server
+//                      CPU, integrity, and a table with each run's round trip
 // Every number in those blocks is the value of a field of the results files (or one of the
 // claim constants below, which must also appear in the protocol, docs/benchmarks.md),
 // printed at a fixed precision. The rest of the section is hand-written and must not
 // contain a number at all: no digit and no spelled-out number.
 //
 //   (default)  check: exit 1 and list the problems
-//   --write    regenerate the two blocks in the README
+//   --write    regenerate the blocks in the README
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
