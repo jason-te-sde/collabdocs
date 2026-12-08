@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 1,
+  "label": "wan-100-run3",
+  "protocol": "docs/benchmarks.md",
+  "startedAt": "2026-12-08T23:05:25.668Z",
+  "wallSeconds": 105.661,
+  "quietCheck": {
+    "skipped": false,
+    "quiet": true,
+    "waitedSeconds": 2.224,
+    "idlePercent": 100,
+    "busiestProcessPercent": 0
+  },
+  "commit": "64763a20046858077911bbcae5fb5a0d10e9fed6",
+  "dirty": false,
+  "nodeVersion": "v25.6.1",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8168 CPU @ 2.70GHz",
+    "cores": 4,
+    "ramGiB": 8,
+    "platform": "Linux 6.8.0-149-generic x64"
+  },
+  "loadAverage": {
+    "m1": 0.43,
+    "m5": 0.76,
+    "m15": 0.54
+  },
+  "serverMachine": {
+    "commit": "64763a20046858077911bbcae5fb5a0d10e9fed6",
+    "dirty": false,
+    "nodeVersion": "v25.6.1",
+    "machine": {
+      "cpu": "Intel(R) Xeon(R) Platinum 8168 CPU @ 2.70GHz",
+      "cores": 4,
+      "ramGiB": 8,
+      "platform": "Linux 6.8.0-149-generic x64"
+    },
+    "loadAverage": {
+      "m1": 0.34,
+      "m5": 0.54,
+      "m15": 0.39
+    },
+    "quietCheck": {
+      "skipped": false,
+      "quiet": true,
+      "waitedSeconds": 2.458,
+      "idlePercent": 99.9,
+      "busiestProcessPercent": 0
+    }
+  },
+  "network": {
+    "pingBeforeRun": {
+      "transmitted": 20,
+      "received": 20,
+      "minMs": 74.427,
+      "avgMs": 74.703,
+      "maxMs": 76.306,
+      "mdevMs": 0.38
+    },
+    "cpuInWindow": {
+      "machine": {
+        "busyPercent": 40.54835281615303,
+        "stealPercent": 0.04675876726886291
+      },
+      "serverMachine": {
+        "busyPercent": 17.87511729079587,
+        "stealPercent": 0.034120958798942246
+      }
+    }
+  },
+  "services": {
+    "postgres": "17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
+    "redis": "8.12.2"
+  },
+  "parameters": {
+    "editors": 100,
+    "writers": 20,
+    "readers": 80,
+    "scenario": "one-in-five",
+    "writerShare": 0.2,
+    "editsPerSecondPerWriter": 3,
+    "readerCursorIntervalMs": 5000,
+    "warmupSeconds": 10,
+    "durationSeconds": 60,
+    "drainSeconds": 5,
+    "generatorProcesses": 3,
+    "editorsPerGeneratorProcess": 34,
+    "server": {
+      "command": "node --import tsx src/main.ts",
+      "nodeEnv": "production",
+      "redisAdapter": true,
+      "postgresPersistence": true,
+      "limits": "defaults",
+      "instances": 1
+    },
+    "network": {
+      "serverAddress": "159.65.64.120",
+      "serverShell": "ssh",
+      "port": 4400
+    }
+  },
+  "traffic": {
+    "editsInWindow": 3587,
+    "editsPerSecond": 59.78333333333333,
+    "syncMessagesDeliveredPerSecond": 5916.65,
+    "awarenessMessagesDeliveredPerSecond": 7506.166666666667
+  },
+  "latencyMs": {
+    "count": 355113,
+    "min": 62.796142578125,
+    "p50": 81.61474609375,
+    "p95": 98.3955078125,
+    "p99": 110.399169921875,
+    "max": 161.686767578125,
+    "mean": 82.93121837961834
+  },
+  "latencyHistogram": {
+    "<=1": 0,
+    "<=2": 0,
+    "<=5": 0,
+    "<=10": 0,
+    "<=20": 0,
+    "<=50": 0,
+    "<=100": 340726,
+    "<=200": 14387,
+    "<=500": 0,
+    "<=1000": 0,
+    ">1000": 0
+  },
+  "delivery": {
+    "expected": 355113,
+    "observed": 355113,
+    "missing": 0,
+    "duplicates": 0,
+    "unmatched": 0,
+    "negative": 0
+  },
+  "server": {
+    "rssMiB": {
+      "idleAfterStart": 106.08203125,
+      "afterConnecting": 129.00390625,
+      "windowMax": 209.59765625,
+      "windowEnd": 209.59765625
+    },
+    "cpuPercentOfOneCore": {
+      "windowMean": 60.24083120648397,
+      "windowPeakOneSecond": 72.59306412466643
+    },
+    "samples": 60,
+    "samplesDropped": 0
+  },
+  "clockSkewBetweenGeneratorsAndOrchestrator": [
+    {
+      "process": 0,
+      "offsetMs": -0.00048828125,
+      "uncertaintyMs": 0.0262451171875
+    },
+    {
+      "process": 1,
+      "offsetMs": 0.006591796875,
+      "uncertaintyMs": 0.035400390625
+    },
+    {
+      "process": 2,
+      "offsetMs": 0.002197265625,
+      "uncertaintyMs": 0.025146484375
+    }
+  ],
+  "generator": [
+    {
+      "process": 0,
+      "eventLoopDelayMs": {
+        "p50": 0.10529899999892223,
+        "p99": 5.729248000003281,
+        "max": 25.712109000000055,
+        "mean": 0.42890331135595267,
+        "maxAtMs": 13129.661645999999,
+        "samples": 11254
+      },
+      "cpuPercentOfOneCore": 53.74996166666667
+    },
+    {
+      "process": 1,
+      "eventLoopDelayMs": {
+        "p50": 0.10212199999659788,
+        "p99": 5.7818329999990965,
+        "max": 48.83729199999652,
+        "mean": 0.453041447180598,
+        "maxAtMs": 20813.907404999998,
+        "samples": 11208
+      },
+      "cpuPercentOfOneCore": 53.994931666666666
+    },
+    {
+      "process": 2,
+      "eventLoopDelayMs": {
+        "p50": 0.1059300000051735,
+        "p99": 4.946632999999565,
+        "max": 22.339667999993253,
+        "mean": 0.4045043252032559,
+        "maxAtMs": 36019.05355899999,
+        "samples": 11316
+      },
+      "cpuPercentOfOneCore": 51.42142666666667
+    }
+  ],
+  "integrity": {
+    "editorsWithTheCommonFinalDocument": 100,
+    "databaseHoldsTheFinalDocument": true,
+    "disconnects": 0,
+    "rejections": 0,
+    "refusedHandshakes": 0,
+    "serverWarningsAndErrors": 0
+  },
+  "verdict": {
+    "status": "valid",
+    "invalid": [],
+    "failed": []
+  }
+}
