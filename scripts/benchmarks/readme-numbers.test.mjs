@@ -4,9 +4,11 @@ import {
   END,
   GOAL_TWO_MIN_EDITORS,
   NETWORK_START,
+  SETTINGS,
   START,
   TEXT_END,
   TEXT_START,
+  WAN_START,
   checkReadme,
   normalizeTable,
   renderNetwork,
@@ -467,4 +469,62 @@ test("the setup names what Redis does, not an adapter", () => {
   const text = renderText(base);
   assert.match(text, /Redis on \(relay, connection counters, membership channel\)/);
   assert.doesNotMatch(text, /adapter/i);
+});
+
+/** WAN runs (addendum 8): network runs with a cross-region round trip. */
+const wanRuns = [
+  net("wan-50-run1", 50, 78.25, "valid", { ping: 66.4 }),
+  net("wan-50-run2", 50, 79.5, "valid", { ping: 66.7 }),
+  net("wan-50-run3", 50, 80.75, "valid", { ping: 66.5 }),
+];
+const readmeWithAll = () =>
+  withBlocks("# T\n\n## Performance\n\nSee the protocol.\n", base, networkRuns, wanRuns);
+
+test("a README made from the loopback, network and WAN results passes", () => {
+  assert.deepEqual(checkReadme(readmeWithAll(), base, DOCS, networkRuns, wanRuns), []);
+});
+
+test("without WAN results no WAN block is needed; with them it is, and a stale one fails", () => {
+  assert.deepEqual(checkReadme(readmeWithNetwork(), base, DOCS, networkRuns, []), []);
+  const missing = checkReadme(readmeWithNetwork(), base, DOCS, networkRuns, wanRuns);
+  assert.ok(missing.some((p) => p.includes(WAN_START)));
+  const stale = checkReadme(readmeWithAll(), base, DOCS, networkRuns, []);
+  assert.ok(stale.some((p) => p.includes(WAN_START)));
+});
+
+test("the WAN block names its own setting and addendum, and the round trip next to the latencies", () => {
+  const text = renderNetwork(wanRuns, base, SETTINGS.wan);
+  assert.match(text, /^\*\*Coast to coast, over the public internet\.\*\*/);
+  assert.match(text, /\[addendum 8\]\(docs\/benchmarks\.md#addendum-8-/);
+  assert.doesNotMatch(text, /one data center/);
+  assert.match(text, /the median of the runs' mean ping, was 66\.50 ms/);
+  assert.match(text, /one-in-five: 50 editors 79\.5 ms \(loopback 8\.1 ms\)/);
+  assert.match(
+    text,
+    /\| `wan-50-run2\.json` \| one-in-five \| 50 \(10 typing\) \| 2\.0 \| 79\.5 \| 20\.5 \|.*\| 66\.70 \|/,
+  );
+  // The network block keeps its own wording.
+  assert.match(
+    renderNetwork(networkRuns, base),
+    /^\*\*Across a real network\.\*\*.*one data center/,
+  );
+});
+
+test("mutation: a changed WAN cell or WAN file fails, and the network block is checked apart", () => {
+  const good = readmeWithAll();
+  assert.ok(good.includes("| 79.5 "));
+  assert.ok(
+    checkReadme(good.replace("| 79.5 ", "| 79.4 "), base, DOCS, networkRuns, wanRuns).length > 0,
+  );
+  const changed = wanRuns.map((r) =>
+    r.label === "wan-50-run1"
+      ? {
+          ...r,
+          network: { ...r.network, pingBeforeRun: { ...r.network.pingBeforeRun, avgMs: 70 } },
+        }
+      : r,
+  );
+  assert.ok(checkReadme(good, base, DOCS, networkRuns, changed).length > 0);
+  // Swapping the two sets is caught: each block is generated from its own folder.
+  assert.ok(checkReadme(good, base, DOCS, wanRuns, networkRuns).length > 0);
 });

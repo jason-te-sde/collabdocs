@@ -29,9 +29,35 @@ export const START = "<!-- performance-table:start -->";
 export const END = "<!-- performance-table:end -->";
 export const NETWORK_START = "<!-- network:start -->";
 export const NETWORK_END = "<!-- network:end -->";
+export const WAN_START = "<!-- wan:start -->";
+export const WAN_END = "<!-- wan:end -->";
 const DEFAULT_RESULTS = "apps/collab/bench/results";
-/** The network runs of Addendum 7, a folder of the results folder. */
-const NETWORK_DIR = "network";
+
+/**
+ * The runs with the server on another machine, by protocol addendum: each set is a folder of
+ * the results folder and a generated block of its own. The wording of the place is the
+ * protocol's; every number comes from the files.
+ */
+export const SETTINGS = {
+  network: {
+    dir: "network",
+    start: NETWORK_START,
+    end: NETWORK_END,
+    heading: "Across a real network.",
+    place: "on two machines in one data center, talking over its private network",
+    addendum: "[addendum 7](docs/benchmarks.md#addendum-7-the-runs-repeated-across-a-real-network)",
+  },
+  wan: {
+    dir: "wan",
+    start: WAN_START,
+    end: WAN_END,
+    heading: "Coast to coast, over the public internet.",
+    place:
+      "on two machines in data centers on opposite coasts of the United States, talking over the public internet",
+    addendum:
+      "[addendum 8](docs/benchmarks.md#addendum-8-the-runs-repeated-coast-to-coast-over-the-public-internet)",
+  },
+};
 const DEFAULT_DOCS = "docs/benchmarks.md";
 export const CLAIM = { editors: 50, p95Ms: 100, minRuns: 3 };
 /** Goal 2: how many editors at once on one document. A threshold of its own: it is not the latency claim's size. */
@@ -283,7 +309,7 @@ const machineText = (m) => `${m.cpu}, ${m.cores} cores and ${m.ramGiB} GB of RAM
  * trip between them, each size's median p95 beside loopback's, integrity, the CPU stolen by
  * the hypervisor, and one table row per run.
  */
-export function renderNetwork(network, loopback) {
+export function renderNetwork(network, loopback, setting = SETTINGS.network) {
   const first = network[0];
   const countedRuns = network.filter((r) => r.verdict.status !== "invalid");
   const same = (pick) => new Set(network.map((r) => JSON.stringify(pick(r)))).size === 1;
@@ -374,7 +400,7 @@ export function renderNetwork(network, loopback) {
     return `| \`${r.file ?? `${r.label}.json`}\` | ${scenarioOf(r)} | ${r.parameters.editors} (${r.parameters.writers} typing) | ${fixed(r.latencyMs.p50, 1)} | ${fixed(r.latencyMs.p95, 1)} | ${fixed(r.latencyMs.p99, 1)} | ${fixed(r.latencyMs.max, 1)} | ${fixed(r.server.cpuPercentOfOneCore.windowMean, 0)} | ${fixed(r.network.pingBeforeRun.avgMs, 2)} | ${fixed(lag, 1)} | ${r.verdict.status} |`;
   });
   return [
-    `**Across a real network.** The same scenarios were run again with the server and the clients on two machines in one data center, talking over its private network ([addendum 7](docs/benchmarks.md#addendum-7-the-runs-repeated-across-a-real-network)): the server, PostgreSQL and Redis on one (${machineText(first.serverMachine.machine)}), the clients on the other (${machineText(first.machine)}); ${first.machine.platform}; Node ${first.nodeVersion}, PostgreSQL ${first.services.postgres.split(" ")[0]} and Redis ${first.services.redis}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver, and both of its timestamps come from the clients' machine; the round trip between the machines, the median of the runs' mean ping, was ${fixed(ping, 2)} ms.`,
+    `**${setting.heading}** The same scenarios were run again with the server and the clients ${setting.place} (${setting.addendum}): the server, PostgreSQL and Redis on one (${machineText(first.serverMachine.machine)}), the clients on the other (${machineText(first.machine)}); ${first.machine.platform}; Node ${first.nodeVersion}, PostgreSQL ${first.services.postgres.split(" ")[0]} and Redis ${first.services.redis}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver, and both of its timestamps come from the clients' machine; the round trip between the machines, the median of the runs' mean ping, was ${fixed(ping, 2)} ms.`,
     "",
     `Median p95 latency over the counted runs of each size, across the network and on loopback: ${medians.join("; ")}.${
       highest
@@ -416,8 +442,8 @@ export function normalizeTable(text) {
 
 const textBlock = (results) => `${TEXT_START}\n${renderText(results)}\n${TEXT_END}`;
 const tableBlock = (results) => `${START}\n${renderTable(results)}\n${END}`;
-const networkBlock = (network, results) =>
-  `${NETWORK_START}\n${renderNetwork(network, results)}\n${NETWORK_END}`;
+const settingBlock = (setting, runs, results) =>
+  `${setting.start}\n${renderNetwork(runs, results, setting)}\n${setting.end}`;
 
 function replaceBlock(readme, start, end, block, anchor) {
   const a = readme.indexOf(start);
@@ -426,8 +452,11 @@ function replaceBlock(readme, start, end, block, anchor) {
   return readme.replace(anchor, (m) => `${m}\n${block}\n`);
 }
 
-/** The README with the generated blocks (re)written; the network block only with network results. */
-export function withBlocks(readme, results, network = []) {
+/**
+ * The README with the generated blocks (re)written; the network and WAN blocks only with
+ * their results. A new block goes after the one before it.
+ */
+export function withBlocks(readme, results, network = [], wan = []) {
   const withText = replaceBlock(
     readme,
     TEXT_START,
@@ -442,14 +471,24 @@ export function withBlocks(readme, results, network = []) {
     tableBlock(results),
     new RegExp(`${TEXT_END}\\n`),
   );
-  if (network.length === 0) return withTable;
-  return replaceBlock(
-    withTable,
-    NETWORK_START,
-    NETWORK_END,
-    networkBlock(network, results),
-    new RegExp(`${END}\\n`),
-  );
+  let out = withTable;
+  let previousEnd = END;
+  for (const [setting, runs] of [
+    [SETTINGS.network, network],
+    [SETTINGS.wan, wan],
+  ]) {
+    if (runs.length > 0) {
+      out = replaceBlock(
+        out,
+        setting.start,
+        setting.end,
+        settingBlock(setting, runs, results),
+        new RegExp(`${previousEnd}\\n`),
+      );
+    }
+    if (out.includes(setting.end)) previousEnd = setting.end;
+  }
+  return out;
 }
 
 /** The text of the Performance section: from its heading to the next second-level heading. */
@@ -458,16 +497,24 @@ export function performanceSection(readme) {
   return match ? match[1] : "";
 }
 
-export function checkReadme(readme, results, docs = null, network = []) {
+export function checkReadme(readme, results, docs = null, network = [], wan = []) {
   if (results.length === 0) return ["there are no results files"];
   const problems = [];
   const blocks = [
     [TEXT_START, TEXT_END, textBlock(results)],
     [START, END, tableBlock(results)],
-    ...(network.length ? [[NETWORK_START, NETWORK_END, networkBlock(network, results)]] : []),
   ];
-  if (network.length === 0 && readme.includes(NETWORK_START)) {
-    problems.push(`the README has a ${NETWORK_START} block but there are no network results files`);
+  for (const [setting, runs] of [
+    [SETTINGS.network, network],
+    [SETTINGS.wan, wan],
+  ]) {
+    if (runs.length > 0) {
+      blocks.push([setting.start, setting.end, settingBlock(setting, runs, results)]);
+    } else if (readme.includes(setting.start)) {
+      problems.push(
+        `the README has a ${setting.start} block but there are no results files in ${setting.dir}/`,
+      );
+    }
   }
   let prose = performanceSection(readme);
   for (const [start, end, expected] of blocks) {
@@ -513,12 +560,16 @@ function main() {
   const readmePath = arg("readme", "README.md");
   const resultsDir = arg("results", DEFAULT_RESULTS);
   const results = loadResults(resultsDir);
-  const networkDir = path.join(resultsDir, NETWORK_DIR);
-  const network = existsSync(networkDir) ? loadResults(networkDir) : [];
+  const setOf = (setting) => {
+    const dir = path.join(resultsDir, setting.dir);
+    return existsSync(dir) ? loadResults(dir) : [];
+  };
+  const network = setOf(SETTINGS.network);
+  const wan = setOf(SETTINGS.wan);
   const readme = readFileSync(readmePath, "utf8");
-  const count = `${results.length} results files and ${network.length} network results files`;
+  const count = `${results.length} results files, ${network.length} network and ${wan.length} WAN results files`;
   if (process.argv.includes("--write")) {
-    writeFileSync(readmePath, withBlocks(readme, results, network));
+    writeFileSync(readmePath, withBlocks(readme, results, network, wan));
     console.log(`readme-numbers: wrote the blocks for ${count}`);
     return;
   }
@@ -527,6 +578,7 @@ function main() {
     results,
     readFileSync(arg("docs", DEFAULT_DOCS), "utf8"),
     network,
+    wan,
   );
   if (problems.length > 0) {
     console.error(problems.join("\n"));
