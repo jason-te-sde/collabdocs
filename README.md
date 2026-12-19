@@ -243,7 +243,7 @@ The workspaces are managed with **npm workspaces**, not pnpm: the machine this w
 
 The whole application runs on one server with Docker Compose: PostgreSQL, Redis, the web app, the collab server, and Caddy in front, which serves HTTPS and gives the browser one origin for both apps. [docs/deploy.md](docs/deploy.md) has the steps. CI builds the image, starts the stack and checks it through Caddy on every push.
 
-**Live instance:** [143-110-225-120.sslip.io](https://143-110-225-120.sslip.io), deployed this way on one small cloud server.
+A live instance ran this way on one small cloud server from 2026-12-04 to 2026-12-19. It is no longer running.
 
 ## Run it locally
 
