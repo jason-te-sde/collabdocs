@@ -1,0 +1,93 @@
+== 2026-12-20T03:51:23Z start mwan-200-run1
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mwan-200-run1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-200-run1.json
+mwan-200-run1: failed  p50 6109.3  p95 15791.4  p99 18825.9 ms  (1267762 samples, server rss max 312 MiB, cpu 105%)
+  - 3645 server warnings or errors
+  - 167426 deliveries missing after the drain
+  - 96 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:53:47Z end mwan-200-run1 rc=0
+== 2026-12-20T03:53:47Z start mwan-allwrite-100-run1
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mwan-allwrite-100-run1 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run1.json
+mwan-allwrite-100-run1: invalid  p50 8144.6  p95 21415.9  p99 25349.2 ms  (1438582 samples, server rss max 249 MiB, cpu 104%)
+  - generator event-loop delay p99 28.02 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2210 server warnings or errors
+  - 335102 deliveries missing after the drain
+  - 88 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:56:01Z end mwan-allwrite-100-run1 rc=0
+== 2026-12-20T03:56:01Z start mwan-200-run2
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mwan-200-run2 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-200-run2.json
+mwan-200-run2: failed  p50 6140.9  p95 15578.2  p99 18174.8 ms  (1288243 samples, server rss max 308 MiB, cpu 105%)
+  - 2552 server warnings or errors
+  - 134408 deliveries missing after the drain
+  - 104 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:58:26Z end mwan-200-run2 rc=0
+== 2026-12-20T03:58:26Z start mwan-allwrite-100-run2
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mwan-allwrite-100-run2 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run2.json
+mwan-allwrite-100-run2: invalid  p50 8334.8  p95 21517.7  p99 25194.2 ms  (1454522 samples, server rss max 248 MiB, cpu 105%)
+  - generator event-loop delay p99 17.82 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 1228 server warnings or errors
+  - 315499 deliveries missing after the drain
+  - 89 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:00:39Z end mwan-allwrite-100-run2 rc=0
+== 2026-12-20T04:00:39Z start mwan-200-run3
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mwan-200-run3 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-200-run3.json
+mwan-200-run3: failed  p50 6376.5  p95 18387.8  p99 22181.9 ms  (1200940 samples, server rss max 357 MiB, cpu 105%)
+  - 3650 server warnings or errors
+  - 226686 deliveries missing after the drain
+  - 84 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:03:03Z end mwan-200-run3 rc=0
+== 2026-12-20T04:03:03Z start mwan-allwrite-100-run3
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mwan-allwrite-100-run3 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run3.json
+mwan-allwrite-100-run3: invalid  p50 12718.3  p95 30398.3  p99 34625.2 ms  (1279858 samples, server rss max 258 MiB, cpu 106%)
+  - generator event-loop delay p99 35.93 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 481847 deliveries missing after the drain
+  - 96 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:05:15Z end mwan-allwrite-100-run3 rc=0
+== 2026-12-20T04:05:15Z start mwan-allwrite-100-run4
+$ node --import tsx bench/run.ts --editors 100 --workers 12 --label mwan-allwrite-100-run4 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run4.json
+mwan-allwrite-100-run4: invalid  p50 11361.0  p95 25798.0  p99 29811.2 ms  (1384388 samples, server rss max 247 MiB, cpu 106%)
+  - generator event-loop delay p99 26.73 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2012 server warnings or errors
+  - 393157 deliveries missing after the drain
+  - 92 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:07:26Z end mwan-allwrite-100-run4 rc=0
+== 2026-12-20T04:07:26Z start mwan-allwrite-100-run5
+$ node --import tsx bench/run.ts --editors 100 --workers 15 --label mwan-allwrite-100-run5 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run5.json
+mwan-allwrite-100-run5: invalid  p50 8756.9  p95 23204.2  p99 27192.7 ms  (1425961 samples, server rss max 251 MiB, cpu 105%)
+  - generator event-loop delay p99 18.28 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2798 server warnings or errors
+  - 350000 deliveries missing after the drain
+  - 87 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:09:39Z end mwan-allwrite-100-run5 rc=0
+== 2026-12-20T04:09:39Z start mwan-allwrite-100-run6
+$ node --import tsx bench/run.ts --editors 100 --workers 18 --label mwan-allwrite-100-run6 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run6.json
+mwan-allwrite-100-run6: invalid  p50 11126.8  p95 28806.2  p99 34246.6 ms  (1249916 samples, server rss max 249 MiB, cpu 106%)
+  - generator event-loop delay p99 13.39 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 525946 deliveries missing after the drain
+  - 96 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:11:53Z end mwan-allwrite-100-run6 rc=0
+== 2026-12-20T04:11:53Z start mwan-allwrite-100-run7
+$ node --import tsx bench/run.ts --editors 100 --workers 21 --label mwan-allwrite-100-run7 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run7.json
+mwan-allwrite-100-run7: invalid  p50 10014.3  p95 24771.5  p99 29320.9 ms  (1367100 samples, server rss max 246 MiB, cpu 106%)
+  - generator event-loop delay p99 15.53 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 411039 deliveries missing after the drain
+  - 96 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:14:08Z end mwan-allwrite-100-run7 rc=0
+== 2026-12-20T04:14:08Z start mwan-allwrite-100-run8
+$ node --import tsx bench/run.ts --editors 100 --workers 24 --label mwan-allwrite-100-run8 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@104.248.186.158 --server-address 104.248.186.158 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.3 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.116.0.4 --generator-repo /root/collabdocs --out apps/collab/bench/results/wan-multi/mwan-allwrite-100-run8.json
+mwan-allwrite-100-run8: invalid  p50 7657.4  p95 20313.5  p99 24273.8 ms  (1475061 samples, server rss max 249 MiB, cpu 105%)
+  - generator event-loop delay p99 15.05 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 295059 deliveries missing after the drain
+  - 89 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T04:16:25Z end mwan-allwrite-100-run8 rc=0
+== allwrite-100: invalid with 8 processes per machine; not measurable
