@@ -1,6 +1,8 @@
 /**
  * One load-generator process: a share of the editors of a run. The orchestrator
- * (run.ts) forks it with a WorkerConfig and talks to it over IPC.
+ * (run.ts) forks it with a WorkerConfig and talks to it over IPC; on another machine it is
+ * started through a shell and the same messages travel as lines on stdin and stdout
+ * (bench/remote-worker.ts), the configuration being the first line.
  *
  *   worker -> parent  { type: "ready" }                  all editors connected and synced
  *   parent -> worker  { type: "go", from, to }           start; measure edits sent in [from, to)
@@ -10,8 +12,10 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { LoadEditor, Rows, nowMs } from "./client";
 import { LagMeter, type Lag } from "./lag";
+import { encodeLine } from "./remote-worker";
 
 export interface WorkerConfig {
   workerIndex: number;
@@ -43,8 +47,44 @@ export interface WorkerResult {
   messages: { sync: number; awareness: number };
 }
 
-const config = JSON.parse(process.env.BENCH_WORKER ?? "null") as WorkerConfig | null;
-if (!config) throw new Error("BENCH_WORKER is not set");
+interface Message {
+  type: string;
+  from?: number;
+  to?: number;
+  id?: number;
+}
+
+// Forked: Node's IPC. Started through a shell: lines on stdin and stdout.
+const viaShell = typeof process.send !== "function";
+const firstLine = viaShell
+  ? new Promise<string>((resolve) => {
+      let first = true;
+      const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      lines.on("line", (line) => {
+        if (first) {
+          first = false;
+          resolve(line);
+        } else if (line.trim() !== "") {
+          handle(JSON.parse(line) as Message);
+        }
+      });
+      // The orchestrator's end of the connection closed: nothing may be left running here.
+      lines.on("close", () => {
+        if (first) process.exit(1);
+        for (const editor of editors) editor.close();
+        process.exit(0);
+      });
+    })
+  : null;
+const send = (message: object): void => {
+  if (viaShell) process.stdout.write(encodeLine(message));
+  else process.send!(message);
+};
+
+const config = JSON.parse(
+  (firstLine ? await firstLine : process.env.BENCH_WORKER) ?? "null",
+) as WorkerConfig | null;
+if (!config) throw new Error("no configuration: BENCH_WORKER, or a first line on stdin");
 
 const sends = new Rows(3);
 const receives = new Rows(4, 1 << 16);
@@ -87,9 +127,9 @@ function at(time: number, action: () => void): void {
   setTimeout(action, Math.max(0, time - nowMs()));
 }
 
-process.on("message", (message: { type: string; from?: number; to?: number; id?: number }) => {
+function handle(message: Message): void {
   if (message.type === "ping") {
-    process.send!({ type: "pong", id: message.id, t: nowMs() });
+    send({ type: "pong", id: message.id, t: nowMs() });
     return;
   }
   if (message.type === "go") {
@@ -150,17 +190,18 @@ process.on("message", (message: { type: string; from?: number; to?: number; id?:
       windowMs,
       messages,
     };
-    process.send!({ type: "result", result });
+    send({ type: "result", result });
   } else if (message.type === "exit") {
     for (const editor of editors) editor.close();
     process.exit(0);
   }
-});
+}
+if (!viaShell) process.on("message", handle);
 
 connectAll().then(
-  () => process.send!({ type: "ready" }),
+  () => send({ type: "ready" }),
   (error: unknown) => {
-    process.send!({
+    send({
       type: "failed",
       error: error instanceof Error ? error.message : String(error),
     });

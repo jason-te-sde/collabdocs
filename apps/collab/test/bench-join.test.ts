@@ -109,4 +109,69 @@ describe("joinLatencies", () => {
       }),
     ).toThrow(/rows/);
   });
+
+  describe("with the editors on several machines", () => {
+    // Writer 100 and receiver 0 on machine A; receiver 1 on machine B.
+    const sameClock = (writer: number, receiver: number) => writer === 100 && receiver === 0;
+
+    it("times only the pairs whose writer and receiver share a clock, and counts every delivery", () => {
+      const result = joinLatencies({
+        sends: sends([[100, 1, 1000]]),
+        receives: sends([
+          [0, 100, 1, 1004],
+          [1, 100, 1, 1011],
+        ]),
+        receivers: 3,
+        window: { from: 0, to: 5000 },
+        sameClock,
+      });
+      expect(Array.from(result.latencies)).toEqual([4]);
+      expect(Array.from(result.acrossLatencies)).toEqual([11]);
+      expect(result.observed).toBe(2);
+      expect(result.expected).toBe(2);
+      expect(result.missing).toBe(0);
+    });
+
+    it("keeps a negative pair across machines out of the clock-error count", () => {
+      const result = joinLatencies({
+        sends: sends([[100, 1, 1000]]),
+        receives: sends([
+          [0, 100, 1, 1004],
+          [1, 100, 1, 999.5],
+        ]),
+        receivers: 3,
+        window: { from: 0, to: 5000 },
+        sameClock,
+      });
+      expect(result.negative).toBe(0);
+      expect(result.acrossNegative).toBe(1);
+    });
+
+    it("counts a missing delivery across machines as missing", () => {
+      const result = joinLatencies({
+        sends: sends([[100, 1, 1000]]),
+        receives: sends([[0, 100, 1, 1004]]),
+        receivers: 3,
+        window: { from: 0, to: 5000 },
+        sameClock,
+      });
+      expect(result.missing).toBe(1);
+      expect(result.acrossLatencies.length).toBe(0);
+    });
+  });
+
+  it("puts every pair on one clock when no machine split is given", () => {
+    const result = joinLatencies({
+      sends: sends([[100, 1, 1000]]),
+      receives: sends([
+        [0, 100, 1, 1004],
+        [1, 100, 1, 1011],
+      ]),
+      receivers: 3,
+      window: { from: 0, to: 5000 },
+    });
+    expect(Array.from(result.latencies)).toEqual([4, 11]);
+    expect(result.acrossLatencies.length).toBe(0);
+    expect(result.acrossNegative).toBe(0);
+  });
 });

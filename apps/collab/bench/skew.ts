@@ -1,5 +1,5 @@
-import type { ChildProcess } from "node:child_process";
 import { nowMs } from "./client";
+import type { WorkerChannel } from "./remote-worker";
 
 export interface Exchange {
   /** Our clock when we sent the question. */
@@ -28,9 +28,12 @@ export function estimateOffset(exchanges: Exchange[]): { offsetMs: number; uncer
   };
 }
 
-/** Pings a forked process that answers `ping` with `pong` carrying its own `nowMs()`. */
+/**
+ * Pings a generator process (forked, or on another machine through a shell) that answers
+ * `ping` with `pong` carrying its own `nowMs()`.
+ */
 export async function measureSkew(
-  child: ChildProcess,
+  child: WorkerChannel,
   rounds = 200,
 ): Promise<{ offsetMs: number; uncertaintyMs: number }> {
   const exchanges: Exchange[] = [];
