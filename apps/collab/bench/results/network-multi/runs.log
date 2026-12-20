@@ -1,0 +1,149 @@
+== 2026-12-20T03:12:00Z start mnet-200-run1
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mnet-200-run1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run1.json
+mnet-200-run1: failed  p50 5168.2  p95 14971.4  p99 17210.4 ms  (1318613 samples, server rss max 243 MiB, cpu 105%)
+  - 2091 server warnings or errors
+  - 116177 deliveries missing after the drain
+  - 97 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:13:49Z end mnet-200-run1 rc=0
+== 2026-12-20T03:13:49Z start mnet-allwrite-100-run1
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mnet-allwrite-100-run1 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run1.json
+mnet-allwrite-100-run1: invalid  p50 6590.7  p95 17534.1  p99 20225.6 ms  (1565584 samples, server rss max 251 MiB, cpu 105%)
+  - generator event-loop delay p99 36.59 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 200774 deliveries missing after the drain
+  - 84 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:15:41Z end mnet-allwrite-100-run1 rc=0
+== 2026-12-20T03:15:41Z start mnet-200-run2
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mnet-200-run2 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run2.json
+mnet-200-run2: invalid  p50 6625.7  p95 14084.1  p99 15502.1 ms  (1379327 samples, server rss max 243 MiB, cpu 104%)
+  - generator event-loop delay p99 17.90 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 3462 server warnings or errors
+  - 58050 deliveries missing after the drain
+  - 52 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:17:30Z end mnet-200-run2 rc=0
+== 2026-12-20T03:17:30Z start mnet-allwrite-100-run2
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mnet-allwrite-100-run2 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run2.json
+mnet-allwrite-100-run2: invalid  p50 6614.9  p95 17280.3  p99 20373.1 ms  (1567765 samples, server rss max 250 MiB, cpu 106%)
+  - generator event-loop delay p99 31.94 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 202949 deliveries missing after the drain
+  - 88 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:19:21Z end mnet-allwrite-100-run2 rc=0
+== 2026-12-20T03:19:21Z start mnet-200-run3
+$ node --import tsx bench/run.ts --editors 200 --workers 9 --label mnet-200-run3 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run3.json
+mnet-200-run3: invalid  p50 7185.0  p95 16530.7  p99 18525.1 ms  (1373629 samples, server rss max 283 MiB, cpu 107%)
+  - generator event-loop delay p99 13.05 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2937 server warnings or errors
+  - 62554 deliveries missing after the drain
+  - 85 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:21:10Z end mnet-200-run3 rc=0
+== 2026-12-20T03:21:10Z start mnet-allwrite-100-run3
+$ node --import tsx bench/run.ts --editors 100 --workers 9 --label mnet-allwrite-100-run3 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run3.json
+mnet-allwrite-100-run3: invalid  p50 6201.2  p95 15584.7  p99 17879.6 ms  (1608713 samples, server rss max 255 MiB, cpu 105%)
+  - generator event-loop delay p99 30.03 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 157249 deliveries missing after the drain
+  - 79 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:23:01Z end mnet-allwrite-100-run3 rc=0
+== 2026-12-20T03:23:01Z start mnet-200-run4
+$ node --import tsx bench/run.ts --editors 200 --workers 12 --label mnet-200-run4 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run4.json
+mnet-200-run4: invalid  p50 5229.9  p95 11962.4  p99 13511.6 ms  (1362279 samples, server rss max 245 MiB, cpu 105%)
+  - generator event-loop delay p99 13.55 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2172 server warnings or errors
+  - 62561 deliveries missing after the drain
+  - 100 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:24:51Z end mnet-200-run4 rc=0
+== 2026-12-20T03:24:51Z start mnet-200-run5
+$ node --import tsx bench/run.ts --editors 200 --workers 15 --label mnet-200-run5 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run5.json
+mnet-200-run5: invalid  p50 4846.3  p95 12300.8  p99 14209.0 ms  (1362445 samples, server rss max 242 MiB, cpu 104%)
+  - generator event-loop delay p99 12.76 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2071 server warnings or errors
+  - 63589 deliveries missing after the drain
+  - 61 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:26:40Z end mnet-200-run5 rc=0
+== 2026-12-20T03:26:40Z start mnet-200-run6
+$ node --import tsx bench/run.ts --editors 200 --workers 18 --label mnet-200-run6 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run6.json
+mnet-200-run6: invalid  p50 7393.4  p95 15939.3  p99 17496.5 ms  (1333932 samples, server rss max 265 MiB, cpu 106%)
+  - generator event-loop delay p99 12.10 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2898 server warnings or errors
+  - 94689 deliveries missing after the drain
+  - 92 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:28:32Z end mnet-200-run6 rc=0
+== 2026-12-20T03:28:32Z start mnet-200-run7
+$ node --import tsx bench/run.ts --editors 200 --workers 21 --label mnet-200-run7 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run7.json
+mnet-200-run7: invalid  p50 5609.2  p95 12514.2  p99 14002.3 ms  (1373724 samples, server rss max 242 MiB, cpu 105%)
+  - generator event-loop delay p99 12.34 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 2078 server warnings or errors
+  - 53305 deliveries missing after the drain
+  - 52 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:30:24Z end mnet-200-run7 rc=0
+== 2026-12-20T03:30:24Z start mnet-200-run8
+$ node --import tsx bench/run.ts --editors 200 --workers 24 --label mnet-200-run8 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run8.json
+mnet-200-run8: failed  p50 4464.4  p95 10884.9  p99 12474.5 ms  (1388216 samples, server rss max 242 MiB, cpu 105%)
+  - 1466 server warnings or errors
+  - 42196 deliveries missing after the drain
+  - 92 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:32:16Z end mnet-200-run8 rc=0
+== 2026-12-20T03:32:16Z start mnet-200-run9
+$ node --import tsx bench/run.ts --editors 200 --workers 24 --label mnet-200-run9 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-200-run9.json
+mnet-200-run9: invalid  p50 6164.4  p95 14616.4  p99 16255.4 ms  (1374232 samples, server rss max 244 MiB, cpu 105%)
+  - generator event-loop delay p99 12.84 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 3030 server warnings or errors
+  - 55185 deliveries missing after the drain
+  - 95 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:34:09Z end mnet-200-run9 rc=0
+== 200: invalid with 8 processes per machine; not measurable
+== 2026-12-20T03:34:09Z start mnet-allwrite-100-run4
+$ node --import tsx bench/run.ts --editors 100 --workers 12 --label mnet-allwrite-100-run4 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run4.json
+mnet-allwrite-100-run4: invalid  p50 7627.1  p95 19815.9  p99 23180.6 ms  (1505221 samples, server rss max 250 MiB, cpu 106%)
+  - generator event-loop delay p99 26.64 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 1688 server warnings or errors
+  - 267770 deliveries missing after the drain
+  - 89 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:36:01Z end mnet-allwrite-100-run4 rc=0
+== 2026-12-20T03:36:01Z start mnet-allwrite-100-run5
+$ node --import tsx bench/run.ts --editors 100 --workers 15 --label mnet-allwrite-100-run5 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run5.json
+mnet-allwrite-100-run5: invalid  p50 7473.9  p95 21113.4  p99 24000.1 ms  (1519566 samples, server rss max 249 MiB, cpu 106%)
+  - generator event-loop delay p99 21.50 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 3 server warnings or errors
+  - 259068 deliveries missing after the drain
+  - 85 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:37:53Z end mnet-allwrite-100-run5 rc=0
+== 2026-12-20T03:37:53Z start mnet-allwrite-100-run6
+$ node --import tsx bench/run.ts --editors 100 --workers 18 --label mnet-allwrite-100-run6 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run6.json
+mnet-allwrite-100-run6: invalid  p50 6063.5  p95 16482.6  p99 20281.9 ms  (1557105 samples, server rss max 250 MiB, cpu 105%)
+  - generator event-loop delay p99 15.76 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 220935 deliveries missing after the drain
+  - 82 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:39:47Z end mnet-allwrite-100-run6 rc=0
+== 2026-12-20T03:39:47Z start mnet-allwrite-100-run7
+$ node --import tsx bench/run.ts --editors 100 --workers 21 --label mnet-allwrite-100-run7 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run7.json
+mnet-allwrite-100-run7: invalid  p50 8388.2  p95 22865.2  p99 25967.0 ms  (1491886 samples, server rss max 253 MiB, cpu 106%)
+  - generator event-loop delay p99 14.95 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 1085 server warnings or errors
+  - 273779 deliveries missing after the drain
+  - 83 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:41:41Z end mnet-allwrite-100-run7 rc=0
+== 2026-12-20T03:41:41Z start mnet-allwrite-100-run8
+$ node --import tsx bench/run.ts --editors 100 --workers 24 --label mnet-allwrite-100-run8 --writer-share 1 --server-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.6 --server-address 10.120.0.6 --server-repo /root/collabdocs --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.8 --generator-shell ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@10.120.0.9 --generator-repo /root/collabdocs --out apps/collab/bench/results/network-multi/mnet-allwrite-100-run8.json
+mnet-allwrite-100-run8: invalid  p50 6053.4  p95 15832.2  p99 18716.6 ms  (1594990 samples, server rss max 255 MiB, cpu 105%)
+  - generator event-loop delay p99 29.10 ms is above 10.00 ms (the smaller of 10 ms and the measured p95 latency)
+  - 238 server warnings or errors
+  - 174239 deliveries missing after the drain
+  - 79 editors ended with a different document
+  - the database does not hold the final document
+== 2026-12-20T03:43:36Z end mnet-allwrite-100-run8 rc=0
+== allwrite-100: invalid with 8 processes per machine; not measurable
