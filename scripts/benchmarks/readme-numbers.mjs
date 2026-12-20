@@ -14,6 +14,9 @@
 //                      (results/network/, Addendum 7; results/wan/, Addendum 8): the two
 //                      machines, the round trip, the medians next to loopback's, the server
 //                      CPU, integrity, and a table with each run's round trip
+//   network-multi,     the same for the runs with the clients on several machines
+//   wan-multi          (results/network-multi/ and results/wan-multi/, Addendum 9), with each
+//                      generator machine's round trip and the busiest one's CPU
 // Every number in those blocks is the value of a field of the results files (or one of the
 // claim constants below, which must also appear in the protocol, docs/benchmarks.md),
 // printed at a fixed precision. The rest of the section is hand-written and must not
@@ -33,6 +36,12 @@ export const NETWORK_START = "<!-- network:start -->";
 export const NETWORK_END = "<!-- network:end -->";
 export const WAN_START = "<!-- wan:start -->";
 export const WAN_END = "<!-- wan:end -->";
+export const NETWORK_MULTI_START = "<!-- network-multi:start -->";
+export const NETWORK_MULTI_END = "<!-- network-multi:end -->";
+export const WAN_MULTI_START = "<!-- wan-multi:start -->";
+export const WAN_MULTI_END = "<!-- wan-multi:end -->";
+const ADDENDUM_9 =
+  "[addendum 9](docs/benchmarks.md#addendum-9-the-two-sizes-one-generator-machine-could-not-drive-with-the-clients-on-three-machines)";
 const DEFAULT_RESULTS = "apps/collab/bench/results";
 
 /**
@@ -58,6 +67,25 @@ export const SETTINGS = {
       "on two machines in data centers on opposite coasts of the United States, talking over the public internet",
     addendum:
       "[addendum 8](docs/benchmarks.md#addendum-8-the-runs-repeated-coast-to-coast-over-the-public-internet)",
+  },
+  networkMulti: {
+    dir: "network-multi",
+    start: NETWORK_MULTI_START,
+    end: NETWORK_MULTI_END,
+    heading: "With the clients on several machines, in one data center.",
+    place: "on separate machines in one data center, talking over its private network",
+    addendum: ADDENDUM_9,
+    multi: true,
+  },
+  wanMulti: {
+    dir: "wan-multi",
+    start: WAN_MULTI_START,
+    end: WAN_MULTI_END,
+    heading: "With the clients on several machines, coast to coast.",
+    place:
+      "in data centers on opposite coasts of the United States, talking over the public internet",
+    addendum: ADDENDUM_9,
+    multi: true,
   },
 };
 const DEFAULT_DOCS = "docs/benchmarks.md";
@@ -313,6 +341,11 @@ const machineText = (m) => `${m.cpu}, ${m.cores} cores and ${m.ramGiB} GB of RAM
  */
 export function renderNetwork(network, loopback, setting = SETTINGS.network) {
   const first = network[0];
+  // With the clients on several machines (Addendum 9), each generator machine has its own
+  // round trip and CPU share.
+  const multi = Boolean(setting.multi);
+  const generatorShares = (r) => r.network.cpuInWindow?.generatorMachines ?? [];
+  const busiest = (r) => Math.max(...generatorShares(r).map((c) => c.busyPercent));
   const countedRuns = network.filter((r) => r.verdict.status !== "invalid");
   const same = (pick) => new Set(network.map((r) => JSON.stringify(pick(r)))).size === 1;
   const notes = [];
@@ -330,7 +363,9 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
     );
   }
   // Measured before each run, so every run has one, counted or not.
-  const ping = median(network.map((r) => r.network.pingBeforeRun.avgMs));
+  const ping = multi
+    ? median(network.flatMap((r) => r.generatorMachines.map((g) => g.pingBeforeRun.avgMs)))
+    : median(network.map((r) => r.network.pingBeforeRun.avgMs));
   const cpuOf = (runs) => median(runs.map((r) => r.server.cpuPercentOfOneCore.windowMean));
   const cpus = [];
   for (const scenario of ["one-in-five", "all-write"]) {
@@ -373,10 +408,11 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
       const processes = runs.map((r) => r.parameters.generatorProcesses);
       const [fewest, most] = [Math.min(...processes), Math.max(...processes)];
       const busy = runs
-        .map((r) => r.network.cpuInWindow?.machine?.busyPercent)
+        .map((r) => (multi ? busiest(r) : r.network.cpuInWindow?.machine?.busyPercent))
         .filter((b) => Number.isFinite(b));
+      const which = multi ? "the busiest generator machine" : "the generator machine";
       unmeasured.push(
-        `At ${editors} editors (${scenario}) no run counted: all ${runs.length} were invalid${lagged ? " because the generator lagged" : ""}, with ${fewest === most ? fewest : `${fewest} to ${most}`} generator processes${busy.length ? `, and the generator machine was up to ${fixed(Math.max(...busy), 1)}% busy in their windows` : ""}.`,
+        `At ${editors} editors (${scenario}) no run counted: all ${runs.length} were invalid${lagged ? " because the generator lagged" : ""}, with ${fewest === most ? fewest : `${fewest} to ${most}`} generator processes${busy.length ? `, and ${which} was up to ${fixed(Math.max(...busy), 1)}% busy in their windows` : ""}.`,
       );
       // An invalid run says nothing about the server, but what else it recorded is named.
       const failing = runs.filter((r) => r.verdict.failed.length > 0);
@@ -393,16 +429,28 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
     ? countedRuns.reduce((a, b) => (b.latencyMs.p95 > a.latencyMs.p95 ? b : a))
     : null;
   const steals = countedRuns.flatMap((r) =>
-    [r.network.cpuInWindow?.machine, r.network.cpuInWindow?.serverMachine]
+    [r.network.cpuInWindow?.machine, r.network.cpuInWindow?.serverMachine, ...generatorShares(r)]
       .filter(Boolean)
       .map((s) => s.stealPercent),
   );
   const rows = network.map((r) => {
     const lag = Math.max(0, ...r.generator.map((g) => g.eventLoopDelayMs.p99));
-    return `| \`${r.file ?? `${r.label}.json`}\` | ${scenarioOf(r)} | ${r.parameters.editors} (${r.parameters.writers} typing) | ${fixed(r.latencyMs.p50, 1)} | ${fixed(r.latencyMs.p95, 1)} | ${fixed(r.latencyMs.p99, 1)} | ${fixed(r.latencyMs.max, 1)} | ${fixed(r.server.cpuPercentOfOneCore.windowMean, 0)} | ${fixed(r.network.pingBeforeRun.avgMs, 2)} | ${fixed(lag, 1)} | ${r.verdict.status} |`;
+    const roundTrip = multi
+      ? r.generatorMachines.map((g) => fixed(g.pingBeforeRun.avgMs, 2)).join(" / ")
+      : fixed(r.network.pingBeforeRun.avgMs, 2);
+    return `| \`${r.file ?? `${r.label}.json`}\` | ${scenarioOf(r)} | ${r.parameters.editors} (${r.parameters.writers} typing) | ${fixed(r.latencyMs.p50, 1)} | ${fixed(r.latencyMs.p95, 1)} | ${fixed(r.latencyMs.p99, 1)} | ${fixed(r.latencyMs.max, 1)} | ${fixed(r.server.cpuPercentOfOneCore.windowMean, 0)} | ${roundTrip} | ${fixed(lag, 1)} |${multi ? ` ${fixed(busiest(r), 1)} |` : ""} ${r.verdict.status} |`;
   });
+  const software = `${first.machine.platform}; Node ${first.nodeVersion}, PostgreSQL ${first.services.postgres.split(" ")[0]} and Redis ${first.services.redis}`;
+  const generatorMachines = [
+    ...new Set(
+      network.flatMap((r) => (r.generatorMachines ?? []).map((g) => machineText(g.machine))),
+    ),
+  ].join("; ");
+  const intro = multi
+    ? `**${setting.heading}** The scenarios were run again with the server and the clients ${setting.place}, the clients spread over ${first.parameters.generatorMachines} machines (${generatorMachines}) (${setting.addendum}): the server, PostgreSQL and Redis on one machine (${machineText(first.serverMachine.machine)}); ${software}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver; only the pairs whose writer and receiver are on the same machine are timed, so that both timestamps of a sample come from one clock, and every delivery is counted, across machines too. The round trip from the clients' machines to the server, the median of the generator machines' mean pings, was ${fixed(ping, 2)} ms.`
+    : `**${setting.heading}** The same scenarios were run again with the server and the clients ${setting.place} (${setting.addendum}): the server, PostgreSQL and Redis on one (${machineText(first.serverMachine.machine)}), the clients on the other (${machineText(first.machine)}); ${software}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver, and both of its timestamps come from the clients' machine; the round trip between the machines, the median of the runs' mean ping, was ${fixed(ping, 2)} ms.`;
   return [
-    `**${setting.heading}** The same scenarios were run again with the server and the clients ${setting.place} (${setting.addendum}): the server, PostgreSQL and Redis on one (${machineText(first.serverMachine.machine)}), the clients on the other (${machineText(first.machine)}); ${first.machine.platform}; Node ${first.nodeVersion}, PostgreSQL ${first.services.postgres.split(" ")[0]} and Redis ${first.services.redis}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver, and both of its timestamps come from the clients' machine; the round trip between the machines, the median of the runs' mean ping, was ${fixed(ping, 2)} ms.`,
+    intro,
     "",
     `Median p95 latency over the counted runs of each size, across the network and on loopback: ${medians.join("; ")}.${
       highest
@@ -415,12 +463,14 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
     ...(steals.length
       ? [
           "",
-          `The hypervisor took at most ${fixed(Math.max(...steals), 2)}% of either machine's CPU time in the measured window of any counted run.`,
+          `The hypervisor took at most ${fixed(Math.max(...steals), 2)}% of ${multi ? "any" : "either"} machine's CPU time in the measured window of any counted run.`,
         ]
       : []),
     "",
-    "| Results file | Scenario | Editors | p50 (ms) | p95 (ms) | p99 (ms) | Slowest delivery, max (ms) | Server CPU, mean (% of a core) | Round trip, mean ping (ms) | Generator lag p99, worst process (ms) | Status |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    multi
+      ? "| Results file | Scenario | Editors | p50 (ms) | p95 (ms) | p99 (ms) | Slowest delivery, max (ms) | Server CPU, mean (% of a core) | Round trip, mean ping of each generator machine (ms) | Generator lag p99, worst process (ms) | Busiest generator machine (% busy) | Status |"
+      : "| Results file | Scenario | Editors | p50 (ms) | p95 (ms) | p99 (ms) | Slowest delivery, max (ms) | Server CPU, mean (% of a core) | Round trip, mean ping (ms) | Generator lag p99, worst process (ms) | Status |",
+    `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |${multi ? " --- |" : ""} --- |`,
     ...rows,
     ...(notes.length ? ["", ...notes] : []),
   ].join("\n");
@@ -458,7 +508,14 @@ function replaceBlock(readme, start, end, block, anchor) {
  * The README with the generated blocks (re)written; the network and WAN blocks only with
  * their results. A new block goes after the one before it.
  */
-export function withBlocks(readme, results, network = [], wan = []) {
+export function withBlocks(
+  readme,
+  results,
+  network = [],
+  wan = [],
+  networkMulti = [],
+  wanMulti = [],
+) {
   const withText = replaceBlock(
     readme,
     TEXT_START,
@@ -478,6 +535,8 @@ export function withBlocks(readme, results, network = [], wan = []) {
   for (const [setting, runs] of [
     [SETTINGS.network, network],
     [SETTINGS.wan, wan],
+    [SETTINGS.networkMulti, networkMulti],
+    [SETTINGS.wanMulti, wanMulti],
   ]) {
     if (runs.length > 0) {
       out = replaceBlock(
@@ -499,7 +558,15 @@ export function performanceSection(readme) {
   return match ? match[1] : "";
 }
 
-export function checkReadme(readme, results, docs = null, network = [], wan = []) {
+export function checkReadme(
+  readme,
+  results,
+  docs = null,
+  network = [],
+  wan = [],
+  networkMulti = [],
+  wanMulti = [],
+) {
   if (results.length === 0) return ["there are no results files"];
   const problems = [];
   const blocks = [
@@ -509,6 +576,8 @@ export function checkReadme(readme, results, docs = null, network = [], wan = []
   for (const [setting, runs] of [
     [SETTINGS.network, network],
     [SETTINGS.wan, wan],
+    [SETTINGS.networkMulti, networkMulti],
+    [SETTINGS.wanMulti, wanMulti],
   ]) {
     if (runs.length > 0) {
       blocks.push([setting.start, setting.end, settingBlock(setting, runs, results)]);
@@ -568,10 +637,12 @@ function main() {
   };
   const network = setOf(SETTINGS.network);
   const wan = setOf(SETTINGS.wan);
+  const networkMulti = setOf(SETTINGS.networkMulti);
+  const wanMulti = setOf(SETTINGS.wanMulti);
   const readme = readFileSync(readmePath, "utf8");
-  const count = `${results.length} results files, ${network.length} network and ${wan.length} WAN results files`;
+  const count = `${results.length} results files, ${network.length} network, ${wan.length} WAN, ${networkMulti.length} several-machine network and ${wanMulti.length} several-machine WAN results files`;
   if (process.argv.includes("--write")) {
-    writeFileSync(readmePath, withBlocks(readme, results, network, wan));
+    writeFileSync(readmePath, withBlocks(readme, results, network, wan, networkMulti, wanMulti));
     console.log(`readme-numbers: wrote the blocks for ${count}`);
     return;
   }
@@ -581,6 +652,8 @@ function main() {
     readFileSync(arg("docs", DEFAULT_DOCS), "utf8"),
     network,
     wan,
+    networkMulti,
+    wanMulti,
   );
   if (problems.length > 0) {
     console.error(problems.join("\n"));

@@ -3,11 +3,13 @@ import { test } from "node:test";
 import {
   END,
   GOAL_TWO_MIN_EDITORS,
+  NETWORK_MULTI_START,
   NETWORK_START,
   SETTINGS,
   START,
   TEXT_END,
   TEXT_START,
+  WAN_MULTI_START,
   WAN_START,
   checkReadme,
   normalizeTable,
@@ -527,4 +529,102 @@ test("mutation: a changed WAN cell or WAN file fails, and the network block is c
   assert.ok(checkReadme(good, base, DOCS, networkRuns, changed).length > 0);
   // Swapping the two sets is caught: each block is generated from its own folder.
   assert.ok(checkReadme(good, base, DOCS, wanRuns, networkRuns).length > 0);
+});
+
+/** Runs with the clients on several machines (addendum 9). */
+const multi = (
+  label,
+  editors,
+  p95,
+  status = "valid",
+  {
+    share = 0.2,
+    busy = [21.2, 16, 20.5],
+    pings = [0.47, 0.31, 0.48],
+    processes = 9,
+    failed = [],
+  } = {},
+) => {
+  const r = net(label, editors, p95, status, { share });
+  return {
+    ...r,
+    parameters: { ...r.parameters, generatorProcesses: processes, generatorMachines: pings.length },
+    generatorMachines: pings.map((avgMs, m) => ({
+      shell: m === 0 ? "this machine" : "ssh",
+      machine: { cpu: "Xeon 8168", cores: 4, ramGiB: 8, platform: "Linux 6.8.0 x64" },
+      pingBeforeRun: { ...r.network.pingBeforeRun, avgMs },
+    })),
+    network: {
+      ...r.network,
+      cpuInWindow: {
+        ...r.network.cpuInWindow,
+        generatorMachines: busy.map((busyPercent) => ({ busyPercent, stealPercent: 0.02 })),
+      },
+    },
+    verdict: {
+      status,
+      invalid:
+        status === "invalid" ? ["generator event-loop delay p99 36.59 ms is above 10.00 ms"] : [],
+      failed,
+    },
+  };
+};
+const multiRuns = [
+  multi("mnet-200-run1", 200, 14971.4, "failed", { failed: ["2091 server warnings or errors"] }),
+  multi("mnet-200-run2", 200, 14084.1, "invalid", { busy: [24.1, 17.5, 23] }),
+  multi("mnet-allwrite-100-run1", 100, 17534.1, "invalid", { share: 1, busy: [31.9, 21.7, 26.9] }),
+  multi("mnet-allwrite-100-run2", 100, 17280.3, "invalid", { share: 1, processes: 24 }),
+];
+const readmeWithMulti = () =>
+  withBlocks("# T\n\n## Performance\n\nSee the protocol.\n", base, networkRuns, wanRuns, multiRuns);
+
+test("a README made from every set, the runs on several generator machines included, passes", () => {
+  assert.deepEqual(
+    checkReadme(readmeWithMulti(), base, DOCS, networkRuns, wanRuns, multiRuns, []),
+    [],
+  );
+  const missing = checkReadme(readmeWithAll(), base, DOCS, networkRuns, wanRuns, multiRuns, []);
+  assert.ok(missing.some((p) => p.includes(NETWORK_MULTI_START)));
+  const stale = checkReadme(readmeWithMulti(), base, DOCS, networkRuns, wanRuns, [], []);
+  assert.ok(stale.some((p) => p.includes(NETWORK_MULTI_START)));
+  assert.ok(!readmeWithMulti().includes(WAN_MULTI_START));
+});
+
+test("the several-machine text names the generator machines, the one-clock sample and every machine's round trip", () => {
+  const text = renderNetwork(multiRuns, base, SETTINGS.networkMulti);
+  assert.match(text, /\[addendum 9\]\(docs\/benchmarks\.md#addendum-9-/);
+  assert.match(text, /the clients spread over 3 machines \(Xeon 8168, 4 cores and 8 GB of RAM\)/);
+  assert.match(text, /only the pairs whose writer and receiver are on the same machine are timed/);
+  assert.match(text, /median of the generator machines' mean pings, was 0\.47 ms/);
+  assert.match(
+    text,
+    /\| `mnet-200-run1\.json` \| one-in-five \| 200 \(40 typing\) \|.*\| 0\.47 \/ 0\.31 \/ 0\.48 \| 0\.9 \| 21\.2 \| failed \|/,
+  );
+  // A size whose runs all lagged names the busiest generator machine, not the first one.
+  assert.match(
+    text,
+    /At 100 editors \(all-write\) no run counted: all 2 were invalid because the generator lagged, with 9 to 24 generator processes, and the busiest generator machine was up to 31\.9% busy in their windows\./,
+  );
+  // The counted runs, failed ones included, give the median and the highest p95.
+  assert.match(text, /one-in-five: 200 editors 14971\.4 ms \(not measured on loopback\)/);
+  assert.match(
+    text,
+    /Not every counted run was clean: `mnet-200-run1` \(2091 server warnings or errors\)/,
+  );
+  assert.match(text, /of any machine's CPU time/);
+});
+
+test("mutation: a changed busiest-machine cell or ping in the several-machine block fails", () => {
+  const good = readmeWithMulti();
+  for (const [from, to] of [
+    ["| 21.2 | failed |", "| 12.2 | failed |"],
+    ["0.47 / 0.31 / 0.48", "0.47 / 0.13 / 0.48"],
+  ]) {
+    assert.ok(good.includes(from), from);
+    assert.ok(
+      checkReadme(good.replace(from, to), base, DOCS, networkRuns, wanRuns, multiRuns, []).length >
+        0,
+      from,
+    );
+  }
 });
