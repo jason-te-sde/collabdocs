@@ -1,5 +1,5 @@
 import { nowMs } from "./client";
-import type { WorkerChannel } from "./remote-worker";
+import { hasExited, type WorkerChannel } from "./remote-worker";
 
 export interface Exchange {
   /** Our clock when we sent the question. */
@@ -35,18 +35,37 @@ export function estimateOffset(exchanges: Exchange[]): { offsetMs: number; uncer
 export async function measureSkew(
   child: WorkerChannel,
   rounds = 200,
+  timeoutMs = 5000,
 ): Promise<{ offsetMs: number; uncertaintyMs: number }> {
   const exchanges: Exchange[] = [];
   for (let id = 0; id < rounds; id += 1) {
     const sent = nowMs();
-    const remote = await new Promise<number>((resolve) => {
+    const remote = await new Promise<number>((resolve, reject) => {
+      if (hasExited(child)) {
+        reject(new Error("the generator process exited before its clock was measured"));
+        return;
+      }
+      const done = () => {
+        clearTimeout(timer);
+        child.off("message", onMessage);
+        child.off("exit", onExit);
+      };
       const onMessage = (m: { type?: string; id?: number; t?: number }) => {
         if (m.type === "pong" && m.id === id) {
-          child.off("message", onMessage);
+          done();
           resolve(m.t!);
         }
       };
+      const onExit = (code: number | null) => {
+        done();
+        reject(new Error(`the generator process exited with ${code} while its clock was measured`));
+      };
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error(`no answer to a clock ping within ${timeoutMs} ms`));
+      }, timeoutMs);
       child.on("message", onMessage);
+      child.on("exit", onExit);
       child.send({ type: "ping", id });
     });
     exchanges.push({ sent, remote, received: nowMs() });

@@ -54,8 +54,11 @@ interface Message {
   id?: number;
 }
 
-// Forked: Node's IPC. Started through a shell: lines on stdin and stdout.
+// Forked: Node's IPC. Started through a shell: lines on stdin and stdout. Lines that arrive
+// before the editors exist (with the configuration, in one chunk) wait in `early`.
 const viaShell = typeof process.send !== "function";
+let started = false;
+const early: Message[] = [];
 const firstLine = viaShell
   ? new Promise<string>((resolve) => {
       let first = true;
@@ -65,13 +68,15 @@ const firstLine = viaShell
           first = false;
           resolve(line);
         } else if (line.trim() !== "") {
-          handle(JSON.parse(line) as Message);
+          const message = JSON.parse(line) as Message;
+          if (started) handle(message);
+          else early.push(message);
         }
       });
       // The orchestrator's end of the connection closed: nothing may be left running here.
       lines.on("close", () => {
         if (first) process.exit(1);
-        for (const editor of editors) editor.close();
+        if (started) for (const editor of editors) editor.close();
         process.exit(0);
       });
     })
@@ -197,6 +202,8 @@ function handle(message: Message): void {
   }
 }
 if (!viaShell) process.on("message", handle);
+started = true;
+for (const message of early.splice(0)) handle(message);
 
 connectAll().then(
   () => send({ type: "ready" }),

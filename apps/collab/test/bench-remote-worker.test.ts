@@ -1,9 +1,17 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { fetchFile, parseWorkerLine, startRemoteWorker } from "../bench/remote-worker";
+import {
+  RemoteWorker,
+  expectMessage,
+  fetchFile,
+  parseWorkerLine,
+  startRemoteWorker,
+  workerScript,
+} from "../bench/remote-worker";
 import { measureSkew } from "../bench/skew";
 import type { WorkerConfig } from "../bench/worker";
 
@@ -87,9 +95,72 @@ describe("fetchFile", () => {
     expect(readFileSync(target).equals(bytes)).toBe(true);
   });
 
+  it("fails when the copy cannot be written here", async () => {
+    const source = path.join(tmp, "small.bin");
+    writeFileSync(source, Buffer.from([1, 2, 3]));
+    await expect(
+      fetchFile(["sh", "-c"], source, path.join(tmp, "no-such-dir", "x.bin")),
+    ).rejects.toThrow(/no-such-dir/);
+  });
+
   it("fails when the file is not there", async () => {
     await expect(
       fetchFile(["sh", "-c"], path.join(tmp, "missing.bin"), path.join(tmp, "x.bin")),
     ).rejects.toThrow(/missing\.bin/);
   });
+});
+
+describe("a generator process that stops answering", () => {
+  const gone = async () => {
+    const worker = startRemoteWorker(["sh", "-c"], path.join(tmp, "no-such-repo"), config(7));
+    await new Promise((resolve) => worker.once("exit", resolve));
+    return worker;
+  };
+
+  it("is reported at once when it has already exited, instead of waited for", async () => {
+    const worker = await gone();
+    await expect(expectMessage(worker, "result")).rejects.toThrow(/exited/);
+  });
+
+  it("is reported when its message does not come in time", async () => {
+    const worker = startRemoteWorker(["sh", "-c"], repoRoot, config(8));
+    await expectMessage(worker, "ready", 20_000);
+    await expect(expectMessage(worker, "result", 300)).rejects.toThrow(/within 300 ms/);
+    worker.closeInput();
+  }, 30_000);
+
+  it("ends the clock measurement instead of hanging", async () => {
+    const worker = await gone();
+    await expect(measureSkew(worker, 5)).rejects.toThrow(/exited/);
+  });
+
+  it("is reported when its shell cannot be started at all", async () => {
+    const worker = startRemoteWorker(["/no/such/shell"], repoRoot, config(9));
+    const code = await new Promise<number | null>((resolve) => worker.once("exit", resolve));
+    expect(code).not.toBe(0);
+    expect(worker.exitCode).not.toBeNull();
+  });
+});
+
+describe("a generator process given everything in one write", () => {
+  const started = () =>
+    new RemoteWorker(
+      spawn("sh", ["-c", workerScript(repoRoot)], { stdio: ["pipe", "pipe", "inherit"] }),
+    );
+
+  it("handles a message that arrives with its configuration", async () => {
+    const worker = started();
+    const exited = new Promise<number | null>((resolve) => worker.once("exit", resolve));
+    worker.child.stdin!.write(
+      `${JSON.stringify(config(10))}\n${JSON.stringify({ type: "exit" })}\n`,
+    );
+    expect(await exited).toBe(0);
+  }, 30_000);
+
+  it("stops cleanly when its input ends right after the configuration", async () => {
+    const worker = started();
+    const exited = new Promise<number | null>((resolve) => worker.once("exit", resolve));
+    worker.child.stdin!.end(`${JSON.stringify(config(11))}\n`);
+    expect(await exited).toBe(0);
+  }, 30_000);
 });

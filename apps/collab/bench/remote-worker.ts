@@ -38,6 +38,9 @@ export function workerScript(repoDir: string): string {
  * machine (a RemoteWorker): `message` and `exit` events, and `send`.
  */
 export interface WorkerChannel {
+  readonly exitCode: number | null;
+  /** A forked process killed by a signal has a signal and no exit code. */
+  readonly signalCode?: NodeJS.Signals | null;
   send(message: object): unknown;
   on(event: "message", listener: (message: WorkerMessage) => void): unknown;
   on(event: "exit", listener: (code: number | null) => void): unknown;
@@ -54,6 +57,55 @@ export interface WorkerMessage {
   result?: unknown;
 }
 
+export function hasExited(worker: WorkerChannel): boolean {
+  return worker.exitCode !== null || (worker.signalCode ?? null) !== null;
+}
+
+/**
+ * The next message of `type` from a generator process. Rejects if the process has exited or
+ * exits first (an `exit` that happened before the call is not seen again, so it is checked),
+ * if it reports a failure, or after `timeoutMs` when given.
+ */
+export function expectMessage(
+  worker: WorkerChannel,
+  type: string,
+  timeoutMs?: number,
+): Promise<WorkerMessage> {
+  return new Promise((resolve, reject) => {
+    if (hasExited(worker)) {
+      reject(new Error(`the generator process exited before sending ${type}`));
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      worker.off("message", onMessage);
+      worker.off("exit", onExit);
+    };
+    const onMessage = (message: WorkerMessage) => {
+      if (message.type === "failed") {
+        cleanup();
+        reject(new Error(`worker failed: ${message.error}`));
+      } else if (message.type === type) {
+        cleanup();
+        resolve(message);
+      }
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      reject(new Error(`worker exited with ${code} while waiting for ${type}`));
+    };
+    worker.on("message", onMessage);
+    worker.on("exit", onExit);
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`no ${type} from the generator process within ${timeoutMs} ms`));
+      }, timeoutMs);
+    }
+  });
+}
+
 /** A worker at the other end of a shell; emits `message` and, once its output is read, `exit`. */
 export class RemoteWorker extends EventEmitter {
   exitCode: number | null = null;
@@ -67,10 +119,16 @@ export class RemoteWorker extends EventEmitter {
       const message = parseWorkerLine(line);
       if (message) this.emit("message", message);
     });
-    child.on("close", (code, signal) => {
-      this.exitCode = code ?? (signal ? 128 : 1);
-      this.emit("exit", code);
-    });
+    // After its output is read, so that every message comes before the exit.
+    child.on("close", (code, signal) => this.finish(code ?? (signal ? 128 : 1)));
+    // A shell that cannot be started at all.
+    child.on("error", () => this.finish(127));
+  }
+
+  private finish(code: number): void {
+    if (this.exitCode !== null) return;
+    this.exitCode = code;
+    this.emit("exit", code);
   }
 
   send(message: object): boolean {
@@ -113,6 +171,12 @@ export function fetchFile(
     const written = new Promise((done) => out.once("finish", done));
     const child = spawn(prefix[0]!, [...prefix.slice(1), `cat ${shellQuote(remotePath)}`], {
       stdio: ["ignore", "pipe", "pipe"],
+    });
+    out.once("error", (error) => {
+      child.kill("SIGTERM");
+      reject(
+        new Error(`could not write the copy of ${remotePath} to ${localPath}: ${error.message}`),
+      );
     });
     let stderr = "";
     child.stderr!.setEncoding("utf8");

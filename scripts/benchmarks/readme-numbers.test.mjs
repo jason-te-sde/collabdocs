@@ -354,7 +354,8 @@ test("the network text puts each size's median p95 next to loopback's", () => {
   assert.match(text, /all-write: 50 editors 14\.0 ms \(loopback 12\.0 ms\)/);
   assert.match(
     text,
-    /round trip between the machines, the median of the runs' mean ping, was 0\.61 ms/,
+    // Four pings: the median is the mean of the middle two, 0.50 and 0.61.
+    /round trip between the machines, the median of the runs' mean ping, was 0\.55 ms/,
   );
   assert.match(text, /Xeon 8358, 4 cores and 8 GB of RAM/);
   assert.match(text, /Xeon 8168, 4 cores and 8 GB of RAM/);
@@ -373,7 +374,7 @@ test("mutation: a changed network cell, median or ping fails; so does a changed 
   for (const [from, to] of [
     ["| 8.5 ", "| 8.4 "],
     ["50 editors 8.5 ms (loopback", "50 editors 8.6 ms (loopback"],
-    ["was 0.61 ms", "was 0.16 ms"],
+    ["was 0.55 ms", "was 0.16 ms"],
     ["(loopback 8.1 ms)", "(loopback 8.2 ms)"],
   ]) {
     assert.ok(good.includes(from), from);
@@ -593,7 +594,10 @@ test("a README made from every set, the runs on several generator machines inclu
 test("the several-machine text names the generator machines, the one-clock sample and every machine's round trip", () => {
   const text = renderNetwork(multiRuns, base, SETTINGS.networkMulti);
   assert.match(text, /\[addendum 9\]\(docs\/benchmarks\.md#addendum-9-/);
-  assert.match(text, /the clients spread over 3 machines \(Xeon 8168, 4 cores and 8 GB of RAM\)/);
+  assert.match(
+    text,
+    /the clients spread over 3 machines \(each Xeon 8168, 4 cores and 8 GB of RAM\)/,
+  );
   assert.match(text, /only the pairs whose writer and receiver are on the same machine are timed/);
   assert.match(text, /median of the generator machines' mean pings, was 0\.47 ms/);
   assert.match(
@@ -627,4 +631,33 @@ test("mutation: a changed busiest-machine cell or ping in the several-machine bl
       from,
     );
   }
+});
+
+test("the median of an even number of counted runs is the mean of the middle two", () => {
+  const runs = [
+    multi("mnet-200-run1", 200, 14000.5, "failed"),
+    multi("mnet-200-run8", 200, 10000.5, "failed"),
+  ];
+  const text = renderNetwork(runs, base, SETTINGS.networkMulti);
+  assert.match(text, /one-in-five: 200 editors 12000\.5 ms/);
+  assert.match(text, /highest p95 of any counted run across the network was 14000\.5 ms/);
+  // An odd number keeps the middle value.
+  assert.match(renderNetwork(networkRuns, base), /one-in-five: 50 editors 8\.5 ms/);
+});
+
+test("generator machines of different processors are named as kinds, not as machines", () => {
+  const mixed = multiRuns.map((r, i) =>
+    i === 0
+      ? {
+          ...r,
+          generatorMachines: r.generatorMachines.map((g, m) =>
+            m === 1 ? { ...g, machine: { ...g.machine, cpu: "Xeon 8358" } } : g,
+          ),
+        }
+      : r,
+  );
+  assert.match(
+    renderNetwork(mixed, base, SETTINGS.networkMulti),
+    /the clients spread over 3 machines \(of these kinds: Xeon 8168, 4 cores and 8 GB of RAM; Xeon 8358, 4 cores and 8 GB of RAM\)/,
+  );
 });

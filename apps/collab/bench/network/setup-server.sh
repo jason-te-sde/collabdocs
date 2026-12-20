@@ -31,9 +31,11 @@ echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] h
 # revoked the old one (published at /gpg); the new key is checked against its fingerprint.
 REDIS_KEY_FINGERPRINT=7D18B3118601AE8E7164060C1DAFBC586C45B649
 curl -fsSL https://packages.redis.io/keys/deb | gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg
-if ! gpg --show-keys --with-colons /usr/share/keyrings/redis-archive-keyring.gpg |
-  grep -q "^fpr:::::::::$REDIS_KEY_FINGERPRINT:"; then
-  echo "the Redis repository key does not have the fingerprint $REDIS_KEY_FINGERPRINT" >&2
+# Every key in the keyring would be trusted, so it must hold that key and no other.
+redis_keys=$(gpg --show-keys --with-colons /usr/share/keyrings/redis-archive-keyring.gpg |
+  awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print $10; primary = 0 }')
+if [ "$redis_keys" != "$REDIS_KEY_FINGERPRINT" ]; then
+  echo "the Redis repository keyring is not exactly the key $REDIS_KEY_FINGERPRINT" >&2
   exit 1
 fi
 echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" \

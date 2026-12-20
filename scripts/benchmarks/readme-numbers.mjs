@@ -97,7 +97,12 @@ const SPELLED =
   /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|fifty|hundred|thousand|first|second|third|fourth|fifth|half|twice|thrice|dozen)\b/i;
 
 export const scenarioOf = (r) => (r.parameters.writerShare === 1 ? "all-write" : "one-in-five");
-const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+/** The middle value; with an even number of values, the mean of the middle two. */
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
 const fixed = (value, decimals) => value.toFixed(decimals);
 
 export function loadResults(dir) {
@@ -441,11 +446,13 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
     return `| \`${r.file ?? `${r.label}.json`}\` | ${scenarioOf(r)} | ${r.parameters.editors} (${r.parameters.writers} typing) | ${fixed(r.latencyMs.p50, 1)} | ${fixed(r.latencyMs.p95, 1)} | ${fixed(r.latencyMs.p99, 1)} | ${fixed(r.latencyMs.max, 1)} | ${fixed(r.server.cpuPercentOfOneCore.windowMean, 0)} | ${roundTrip} | ${fixed(lag, 1)} |${multi ? ` ${fixed(busiest(r), 1)} |` : ""} ${r.verdict.status} |`;
   });
   const software = `${first.machine.platform}; Node ${first.nodeVersion}, PostgreSQL ${first.services.postgres.split(" ")[0]} and Redis ${first.services.redis}`;
-  const generatorMachines = [
+  const kinds = [
     ...new Set(
       network.flatMap((r) => (r.generatorMachines ?? []).map((g) => machineText(g.machine))),
     ),
-  ].join("; ");
+  ];
+  const generatorMachines =
+    kinds.length === 1 ? `each ${kinds[0]}` : `of these kinds: ${kinds.join("; ")}`;
   const intro = multi
     ? `**${setting.heading}** The scenarios were run again with the server and the clients ${setting.place}, the clients spread over ${first.parameters.generatorMachines} machines (${generatorMachines}) (${setting.addendum}): the server, PostgreSQL and Redis on one machine (${machineText(first.serverMachine.machine)}); ${software}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver; only the pairs whose writer and receiver are on the same machine are timed, so that both timestamps of a sample come from one clock, and every delivery is counted, across machines too. The round trip from the clients' machines to the server, the median of the generator machines' mean pings, was ${fixed(ping, 2)} ms.`
     : `**${setting.heading}** The same scenarios were run again with the server and the clients ${setting.place} (${setting.addendum}): the server, PostgreSQL and Redis on one (${machineText(first.serverMachine.machine)}), the clients on the other (${machineText(first.machine)}); ${software}. Every sample crosses the network twice, from the writer to the server and from the server to the receiver, and both of its timestamps come from the clients' machine; the round trip between the machines, the median of the runs' mean ping, was ${fixed(ping, 2)} ms.`;

@@ -59,12 +59,7 @@ import {
   startServerProcess,
 } from "./remote";
 import { machineOffsets, planWorkers, shiftColumn } from "./multi";
-import {
-  fetchFile,
-  startRemoteWorker,
-  type RemoteWorker,
-  type WorkerChannel,
-} from "./remote-worker";
+import { expectMessage, fetchFile, startRemoteWorker, type RemoteWorker } from "./remote-worker";
 import { measureSkew } from "./skew";
 import { summarize } from "./stats";
 import { judgeRun } from "./validity";
@@ -127,6 +122,14 @@ const editorsPerWorker = num("editors-per-worker", DEFAULTS.editorsPerWorker);
 const generatorShellPrefixes = args("generator-shell").map((prefix) => prefix.trim().split(/\s+/));
 const machines = 1 + generatorShellPrefixes.length;
 const workerCount = num("workers", Math.max(machines, Math.ceil(editors / editorsPerWorker)));
+if (!Number.isInteger(workerCount) || workerCount < machines) {
+  throw new Error(
+    `--workers ${workerCount}: at least one generator process per machine (${machines})`,
+  );
+}
+/** How long to wait for the processes to connect, and for their results after the drain. */
+const READY_TIMEOUT_MS = 10 * 60_000;
+const RESULT_TIMEOUT_MS = 2 * 60_000;
 const readerCursorIntervalMs = num("reader-cursor-interval", DEFAULTS.readerCursorIntervalMs);
 const port = num("port", 4400);
 const serverShellPrefix = arg("server-shell")?.trim().split(/\s+/);
@@ -308,33 +311,6 @@ async function waitHealthy(): Promise<void> {
   throw new Error("the collab server did not become healthy");
 }
 
-function expectMessage(
-  worker: WorkerChannel,
-  type: string,
-): Promise<{ type: string; [k: string]: unknown }> {
-  return new Promise((resolve, reject) => {
-    const onMessage = (message: { type: string; error?: string }) => {
-      if (message.type === "failed") {
-        cleanupListeners();
-        reject(new Error(`worker failed: ${message.error}`));
-      } else if (message.type === type) {
-        cleanupListeners();
-        resolve(message);
-      }
-    };
-    const onExit = (code: number | null) => {
-      cleanupListeners();
-      reject(new Error(`worker exited with ${code} while waiting for ${type}`));
-    };
-    const cleanupListeners = () => {
-      worker.off("message", onMessage);
-      worker.off("exit", onExit);
-    };
-    worker.on("message", onMessage);
-    worker.on("exit", onExit);
-  });
-}
-
 const histogramBounds = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 function histogram(latencies: Float64Array): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -508,7 +484,10 @@ async function main(): Promise<void> {
     }
   }
 
-  await Promise.race([Promise.all(workers.map((w) => expectMessage(w, "ready"))), serverExited]);
+  await Promise.race([
+    Promise.all(workers.map((w) => expectMessage(w, "ready", READY_TIMEOUT_MS))),
+    serverExited,
+  ]);
   const connectedUsage = await usageNow();
   // How far apart the clocks of the generator processes are, measured before the run.
   const skews: Array<{ process: number; offsetMs: number; uncertaintyMs: number }> = [];
@@ -543,9 +522,11 @@ async function main(): Promise<void> {
   await Promise.race([sleep(to + drainSeconds * 1000 - nowMs()), serverExited]);
 
   const results: WorkerResult[] = [];
-  const collected = Promise.all(workers.map((w) => expectMessage(w, "result")));
+  const collected = Promise.all(workers.map((w) => expectMessage(w, "result", RESULT_TIMEOUT_MS)));
   for (const worker of workers) worker.send({ type: "collect" });
-  for (const message of await collected) results.push(message.result as WorkerResult);
+  for (const message of await Promise.race([collected, serverExited])) {
+    results.push(message.result as WorkerResult);
+  }
   results.sort((a, b) => a.workerIndex - b.workerIndex);
   if (sampler) clearInterval(sampler);
   const ticks = windowTicks ? await windowTicks : null;
@@ -584,7 +565,9 @@ async function main(): Promise<void> {
       receives: shiftColumn(readRows(copy("receives")), 4, 3, back),
     };
   };
-  const logs = await Promise.all(results.map(logsOf));
+  // One copy at a time: each is a session on the connection that carries the machine's workers.
+  const logs: Array<{ sends: Float64Array; receives: Float64Array }> = [];
+  for (const r of results) logs.push(await logsOf(r));
   const machineOfEditor = new Int32Array(editors);
   for (const p of plan) machineOfEditor.fill(p.machine, p.from, p.to);
   const joined = joinLatencies({
@@ -845,7 +828,7 @@ async function main(): Promise<void> {
   writeFileSync(path.resolve(repoRoot, out), `${JSON.stringify(result, null, 2)}\n`);
   console.log(
     `${label}: ${verdict.status}  p50 ${latency.p50.toFixed(1)}  p95 ${latency.p95.toFixed(1)}  p99 ${latency.p99.toFixed(1)} ms  ` +
-      `(${joined.observed} samples, server rss max ${serverStats.rssMiB.windowMax.toFixed(0)} MiB, cpu ${serverStats.cpuPercentOfOneCore.windowMean.toFixed(0)}%)`,
+      `(${latency.count} samples${machines > 1 ? ` of ${joined.observed} deliveries` : ""}, server rss max ${serverStats.rssMiB.windowMax.toFixed(0)} MiB, cpu ${serverStats.cpuPercentOfOneCore.windowMean.toFixed(0)}%)`,
   );
   for (const reason of [...verdict.invalid, ...verdict.failed]) console.log(`  - ${reason}`);
 
