@@ -161,6 +161,25 @@ node --import tsx bench/run.ts --editors 50 --label wan-50-run1 \
   --out apps/collab/bench/results/wan/wan-50-run1.json
 ```
 
+### With the clients on several machines (Addendum 9)
+
+Set up every generator machine with `setup-generator.sh`. The first one runs the orchestrator: put the public key its setup printed in `/root/.ssh/authorized_keys` on the server machine and on the other generator machines. On the first generator machine, open one SSH connection to each of the others before the runs, and name each other generator machine with `--generator-shell`; the processes (`--workers`) are split into equal blocks, one per machine, this machine first:
+
+```sh
+for host in <server private address> <generator 2 private address> <generator 3 private address>; do
+  ssh -fNM -o ControlPath=/root/.ssh/cm-%C -o ControlPersist=yes root@$host
+done
+ssh_to() { echo "ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPath=/root/.ssh/cm-%C root@$1"; }
+node --import tsx bench/run.ts --editors 200 --workers 9 --label mnet-200-run1 \
+  --server-shell "$(ssh_to <server private address>)" \
+  --server-address <server private address> --server-repo /root/collabdocs \
+  --generator-shell "$(ssh_to <generator 2 private address>)" \
+  --generator-shell "$(ssh_to <generator 3 private address>)" --generator-repo /root/collabdocs \
+  --out apps/collab/bench/results/network-multi/mnet-200-run1.json
+```
+
+Coast to coast, the server is reached as in Addendum 8 (its public address, the tunnel on the first generator machine's connection to it, and `open-collab-port.sh` given the three generator machines' public addresses); the generator machines reach each other by their private addresses.
+
 ## Convergence test
 
 `apps/collab/test/convergence.test.ts` is a fast-check property test against a real collab server. Three clients make random inserts, deletes and formatting changes (bold, on and off) on one `Y.Text` and insert and delete paragraphs in a `Y.XmlFragment`, hold their updates back and release them late, in random order and sometimes twice, apply what the server relays to them late and in random order, pause for random times, and go offline and come back through a new handshake. At the end they must all hold the same Yjs state as the database, the same text and the same formatting, and every token that was typed and not deleted must be in the text exactly once. It runs with `npm test` in about five seconds. A failure prints the seed and the run count; `FC_SEED=<seed> FC_RUNS=<runs> npx vitest run test/convergence.test.ts` repeats the same operations (the timing is real, so a failure that depends on timing may need a few tries).
@@ -258,6 +277,31 @@ The results made on `127e75b` stand for the release. The changes after them (the
 **What it supports.** The README's claim stays defined on loopback. These runs show what a user far from the server sees: the sync latency including the path across the continent, twice. They say nothing about any particular user's own connection (a home or mobile network adds its own delay), and the TLS and proxy of a deployment (`docs/deploy.md`) are not in the path.
 
 **Checked before this addendum.** One unmeasured run of 20 editors and 8 seconds across the two regions, to exercise the firewall and the tunnel; its output was thrown away, and no parameter above was chosen or changed because of it.
+
+### Addendum 9: the two sizes one generator machine could not drive, with the clients on three machines
+
+**Why.** Addendum 7 found two sizes not measurable: 200 editors with one in five typing, and 100 editors with every editor typing. Every one of their runs was invalid because the generator processes lagged, with up to 8 processes on the one generator machine, whose CPUs were busy for most of each window (the busy shares are in `network.cpuInWindow.machine` of `apps/collab/bench/results/network/net-200-run*.json` and `net-allwrite-100-run*.json`). Addendum 8 left both sizes out for that reason. The load generator can now spread its processes over several machines, so this addendum measures those two sizes with three generator machines, in one data center and coast to coast. It was committed before the first measured run with more than one generator machine.
+
+**The machines.** Four DigitalOcean CPU-Optimized `c-4` Droplets (4 dedicated vCPUs, 8 GiB, Ubuntu 24.04 on x86-64), set up by the scripts in `apps/collab/bench/network/` from a clone at the commit under test, with Node v25.6.1, PostgreSQL 17 from the PostgreSQL project's packages and Redis 8 from Redis's packages, as in Addenda 7 and 8: one server machine in `sfo2` (the collab server, PostgreSQL and Redis) and three generator machines. The server machine is the same for both placements.
+
+- **In one data center.** The generator machines in `sfo2`, on the region's private network, the editors dialling the server's private address, as in Addendum 7. Results in `apps/collab/bench/results/network-multi/`, named `mnet-200-run<k>.json` and `mnet-allwrite-100-run<k>.json`.
+- **Coast to coast.** The generator machines in `nyc1`, the editors dialling the server's public address across the public internet, as in Addendum 8: the host firewall (`open-collab-port.sh`, now given the three generator addresses) admits SSH, and the collab port from the three generator machines only; the orchestrator reaches PostgreSQL and Redis through the SSH tunnel. Results in `apps/collab/bench/results/wan-multi/`, named `mwan-200-run<k>.json` and `mwan-allwrite-100-run<k>.json`.
+
+**How the generator is spread.** The orchestrator (`bench/run.ts`) runs on the first generator machine and starts the generator processes of the other two over SSH (`--generator-shell`, once per machine). They are the same `bench/worker.ts`, talking over the SSH connection's input and output instead of Node's IPC, and their logs are copied back over the same connection after the drain. The editors are split into contiguous ranges, one per process, as before (`ceil(editors / processes)` each, every fifth editor typing in the one-in-five scenario), and the processes into equal blocks, one per machine, the first block on the orchestrator's machine. Both sizes start with 9 processes, 3 on each machine. This number was chosen from Addendum 7's figures (the processes of each of those runs used between about 3 and 4 cores together, the sum of `generator[].cpuPercentOfOneCore`) so that each generator machine starts about a third busy; it is not part of the load, which is the same whatever the number of processes.
+
+**The sample.** As in Addenda 7 and 8, a latency is the difference of two readings of one clock. With several generator machines, that holds for the pairs whose writer and receiver are on the same machine, so **a sample is an (edit, receiving editor) pair on one generator machine**: about a third of the pairs with three machines, and the same scenario on each machine. The p50, p95 and p99 are those of these samples. The deliveries are counted over every pair, across machines too: an edit not received by an editor on another machine after the drain is missing, and so on, exactly as before. Each pair across two machines is also timed, with the offset between the two machines' clocks subtracted, and recorded separately (`latencyMsAcrossMachines`) as a check on the sample, not as the statistic; a negative one there does not make a run invalid. The offset of each machine's clock from the orchestrator's is measured before the run as in Addendum 2, through the SSH connection, and half the shortest round trip is its stated uncertainty (`generatorMachines[].clockOffset`).
+
+**One window.** The orchestrator sends every process the window in that process's own clock, the start and the end shifted by its machine's offset, and shifts each machine's timestamps back by the same offset before it assigns edits to the window. An edit is therefore inside the window by one rule on every machine, and a pair on one machine is shifted twice by the same amount, so its latency is unchanged. The orchestrator's own machine has an offset of exactly zero.
+
+**Validity.** The rules of [An invalid run, and a failed one](#an-invalid-run-and-a-failed-one) apply unchanged, to every process on every machine: a run is invalid if any generator process's event-loop delay p99 is above the smaller of 10 ms and the run's p95, if any of the four machines was not quiet at the start (each checked as in Addendum 7), or if a timed latency is negative. As before there is no rule on the CPU share; each generator machine's busy and stolen share in the window is recorded (`network.cpuInWindow.generatorMachines`), next to each process's own CPU, and reported. If a run is invalid because the generator lags, its size is made again after the rounds with one more process on each generator machine, up to 8 per machine (the limit of the earlier addenda, now per machine); a size that is invalid with 8 processes per machine is reported as not measurable, with its invalid runs shown marked.
+
+**The runs.** For each placement, 3 runs of each size in rounds (200 one-in-five, 100 all-write, three times), one run at a time, each with a fresh server, document and users, default limits, no parameter changed. The placement in one data center is made first. Before the first measured run of each placement, one unmeasured run of 20 editors and 8 seconds exercises the SSH connections, the firewall and the tunnel; its output is thrown away and no parameter is chosen or changed because of it. Recorded in addition to Addendum 7's fields: `parameters.generatorMachines`; `generatorMachines[]` with each machine's commit, dirty flag, Node, processor, cores, RAM, load average, quiet check, ping to the server before the run, clock offset, processes and editor range; `generator[].machine`; `delivery.timedOnOneMachine` and `delivery.negativeAcrossMachines`; and `latencyMsAcrossMachines`. `machine` and `network.pingBeforeRun` stay those of the orchestrator's machine.
+
+**What is reported.** For each size and placement: the p50, p95 and p99 of every run, the median and the highest p95 over the counted runs, the number of valid, failed and invalid runs, the server's CPU, and the busiest generator machine's share. Every result is committed and reported, whatever it shows, including invalid and failed runs; no run is dropped and the counts are not shortened. The README's claim stays defined on loopback.
+
+**Checked before this addendum.** The several-machine mode has unit tests (the split of the editors and processes, the clock offsets, the join that times only the pairs on one machine and counts every delivery) and an end-to-end test that runs it with `sh -c` in place of SSH for both the server machine and a second generator machine (`test/bench-network-smoke.test.ts`, part of `npm test`). No run was made on the measurement machines before this addendum was committed.
+
+**Not measured.** Several server instances. A server machine of another size. Generator machines in more than one region at once.
 
 ### Notes that do not change any measurement
 
