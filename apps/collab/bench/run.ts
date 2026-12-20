@@ -11,6 +11,12 @@
  * the machine at the other end of that shell, in --server-repo, listening on
  * --server-address, and the result goes to results/network/ (Addendum 7 of the protocol).
  * The generator processes stay on this machine, so a latency is always read on one clock.
+ *
+ * With --generator-shell (once per machine, with --server-shell) some of the generator
+ * processes run on other machines, in --generator-repo (Addendum 9): the editors are split
+ * into contiguous ranges, one per process, and the processes into equal blocks, one per
+ * machine, this one first. Only pairs whose writer and receiver are on one machine are timed;
+ * every delivery is counted.
  */
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,7 +35,7 @@ import { signCollabToken } from "@collabdocs/shared";
 import { Redis } from "ioredis";
 import pg from "pg";
 import * as Y from "yjs";
-import { nameOf, nowMs } from "./client";
+import { clientIdOf, nameOf, nowMs } from "./client";
 import { joinLatencies } from "./join";
 import {
   connectShell,
@@ -52,6 +58,8 @@ import {
   shellQuote,
   startServerProcess,
 } from "./remote";
+import { machineOffsets, planWorkers, shiftColumn } from "./multi";
+import { expectMessage, fetchFile, startRemoteWorker, type RemoteWorker } from "./remote-worker";
 import { measureSkew } from "./skew";
 import { summarize } from "./stats";
 import { judgeRun } from "./validity";
@@ -79,6 +87,15 @@ function arg(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
+/** Every value of an option that may be given more than once. */
+function args(name: string): string[] {
+  const values: string[] = [];
+  process.argv.forEach((value, i) => {
+    if (value === `--${name}` && process.argv[i + 1] !== undefined)
+      values.push(process.argv[i + 1]!);
+  });
+  return values;
+}
 const flag = (name: string) => process.argv.includes(`--${name}`);
 const num = (name: string, fallback: number) =>
   arg(name) === undefined ? fallback : Number(arg(name));
@@ -101,13 +118,28 @@ const warmupSeconds = num("warmup", DEFAULTS.warmupSeconds);
 const durationSeconds = num("duration", DEFAULTS.durationSeconds);
 const drainSeconds = num("drain", DEFAULTS.drainSeconds);
 const editorsPerWorker = num("editors-per-worker", DEFAULTS.editorsPerWorker);
-const workerCount = num("workers", Math.ceil(editors / editorsPerWorker));
+/** The other generator machines (Addendum 9); this machine is machine 0. */
+const generatorShellPrefixes = args("generator-shell").map((prefix) => prefix.trim().split(/\s+/));
+const machines = 1 + generatorShellPrefixes.length;
+const workerCount = num("workers", Math.max(machines, Math.ceil(editors / editorsPerWorker)));
+if (!Number.isInteger(workerCount) || workerCount < machines) {
+  throw new Error(
+    `--workers ${workerCount}: at least one generator process per machine (${machines})`,
+  );
+}
+/** How long to wait for the processes to connect, and for their results after the drain. */
+const READY_TIMEOUT_MS = 10 * 60_000;
+const RESULT_TIMEOUT_MS = 2 * 60_000;
 const readerCursorIntervalMs = num("reader-cursor-interval", DEFAULTS.readerCursorIntervalMs);
 const port = num("port", 4400);
 const serverShellPrefix = arg("server-shell")?.trim().split(/\s+/);
 const remote = serverShellPrefix !== undefined;
 const serverAddress = arg("server-address") ?? "127.0.0.1";
 const serverRepo = arg("server-repo") ?? repoRoot;
+const generatorRepo = arg("generator-repo") ?? serverRepo;
+if (machines > 1 && !remote) {
+  throw new Error("--generator-shell needs --server-shell: the server runs on its own machine");
+}
 const out = arg("out") ?? path.join(remote ? NETWORK_RESULTS_DIR : RESULTS_DIR, `${label}.json`);
 const skipQuietCheck = flag("skip-quiet-check");
 /** Every k-th editor writes, so that the writers are spread over the generator processes. */
@@ -126,6 +158,8 @@ let tmp = "";
 /** With --server-shell: the shell to the server machine, and the server's pid there. */
 let serverShell: Shell | null = null;
 let remoteServerPid: number | null = null;
+/** With --generator-shell: a folder of this run on each other generator machine. */
+const remoteDirs: Array<{ shell: Shell; dir: string }> = [];
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
 
 /** The versions of the services the server talks to, for the results file. */
@@ -277,33 +311,6 @@ async function waitHealthy(): Promise<void> {
   throw new Error("the collab server did not become healthy");
 }
 
-function expectMessage(
-  worker: ChildProcess,
-  type: string,
-): Promise<{ type: string; [k: string]: unknown }> {
-  return new Promise((resolve, reject) => {
-    const onMessage = (message: { type: string; error?: string }) => {
-      if (message.type === "failed") {
-        cleanupListeners();
-        reject(new Error(`worker failed: ${message.error}`));
-      } else if (message.type === type) {
-        cleanupListeners();
-        resolve(message);
-      }
-    };
-    const onExit = (code: number | null) => {
-      cleanupListeners();
-      reject(new Error(`worker exited with ${code} while waiting for ${type}`));
-    };
-    const cleanupListeners = () => {
-      worker.off("message", onMessage);
-      worker.off("exit", onExit);
-    };
-    worker.on("message", onMessage);
-    worker.on("exit", onExit);
-  });
-}
-
 const histogramBounds = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 function histogram(latencies: Float64Array): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -325,6 +332,8 @@ async function main(): Promise<void> {
   // With the server on another machine, both machines are checked and described.
   const local = remote ? await connectShell(["sh", "-c"]) : null;
   serverShell = remote ? await connectShell(serverShellPrefix) : null;
+  const generatorShells: Shell[] = [];
+  for (const prefix of generatorShellPrefixes) generatorShells.push(await connectShell(prefix));
   const maxWaitMs = DEFAULTS.quietMaxWaitMinutes * 60_000;
   const notChecked = { quiet: false, waitedMs: 0, sample: { idlePercent: NaN, top: [] } };
   const quiet = skipQuietCheck
@@ -342,6 +351,14 @@ async function main(): Promise<void> {
   if (!skipQuietCheck && serverShell && !serverQuiet.quiet) {
     throw notQuiet("server machine", serverQuiet.sample.idlePercent);
   }
+  const generatorQuiet: Array<typeof quiet> = [];
+  for (const [k, shell] of generatorShells.entries()) {
+    const check = skipQuietCheck ? notChecked : await waitForQuietOn(shell, maxWaitMs);
+    if (!skipQuietCheck && !check.quiet) {
+      throw notQuiet(`generator machine ${k + 1}`, check.sample.idlePercent);
+    }
+    generatorQuiet.push(check);
+  }
   const where = provenance(repoRoot, RESULTS_DIR);
   const serverFacts = serverShell
     ? await (async () => {
@@ -357,6 +374,26 @@ async function main(): Promise<void> {
   const ping = local
     ? parsePing(await local.run(`ping -c 20 -i 0.2 -q ${shellQuote(serverAddress)}`))
     : null;
+  // Each other generator machine: the same commit, its description, its round trip to the
+  // server, and a folder for its processes' logs.
+  const generatorFacts = await Promise.all(
+    generatorShells.map(async (shell) => {
+      const repo = shellQuote(generatorRepo);
+      const commit = await shell.run(`git -C ${repo} rev-parse HEAD`);
+      checkSameCommit(where.commit, commit);
+      const status = await shell.run(
+        `git -C ${repo} status --porcelain -- . ${shellQuote(`:(exclude)${RESULTS_DIR}`)}`,
+      );
+      const pingText = await shell.run(`ping -c 20 -i 0.2 -q ${shellQuote(serverAddress)}`);
+      const facts = await machineOn(shell);
+      const dir = await shell.run("mktemp -d -t collabdocs-bench-XXXXXX");
+      if (!/^\/[\w./-]*collabdocs-bench-\w+$/.test(dir)) {
+        throw new Error(`unexpected temporary folder on a generator machine: "${dir}"`);
+      }
+      remoteDirs.push({ shell, dir });
+      return { commit, dirty: status !== "", ...facts, ping: parsePing(pingText), dir };
+    }),
+  );
   const startedAt = new Date().toISOString();
 
   await refuseIfAnswering(`http://${serverAddress}:${port}/healthz`);
@@ -416,10 +453,11 @@ async function main(): Promise<void> {
   }
 
   const perWorker = Math.ceil(editors / workerCount);
-  const workers: ChildProcess[] = [];
-  for (let w = 0; w < workerCount; w += 1) {
+  const plan = planWorkers(editors, workerCount, machines);
+  const workers: Array<ChildProcess | RemoteWorker> = [];
+  for (const { worker: w, machine, from: first, to: end } of plan) {
     const share = [];
-    for (let i = w * perWorker; i < Math.min(editors, (w + 1) * perWorker); i += 1) {
+    for (let i = first; i < end; i += 1) {
       share.push({ index: i, userId: userId(i), token: tokens[i]!, writer: isWriter(i) });
     }
     const config: WorkerConfig = {
@@ -429,18 +467,27 @@ async function main(): Promise<void> {
       editors: share,
       typingIntervalMs: 1000 / ratePerWriter,
       readerCursorIntervalMs,
-      outDir: tmp,
+      outDir: machine === 0 ? tmp : generatorFacts[machine - 1]!.dir,
       connectBatch: 10,
     };
-    const worker = fork(path.join(here, "worker.ts"), [], {
-      execArgv: ["--import", "tsx"],
-      env: { PATH: process.env.PATH ?? "", BENCH_WORKER: JSON.stringify(config) },
-    });
-    workers.push(worker);
-    children.push(worker);
+    if (machine === 0) {
+      const worker = fork(path.join(here, "worker.ts"), [], {
+        execArgv: ["--import", "tsx"],
+        env: { PATH: process.env.PATH ?? "", BENCH_WORKER: JSON.stringify(config) },
+      });
+      workers.push(worker);
+      children.push(worker);
+    } else {
+      const worker = startRemoteWorker(generatorShells[machine - 1]!.prefix, generatorRepo, config);
+      workers.push(worker);
+      children.push(worker.child);
+    }
   }
 
-  await Promise.race([Promise.all(workers.map((w) => expectMessage(w, "ready"))), serverExited]);
+  await Promise.race([
+    Promise.all(workers.map((w) => expectMessage(w, "ready", READY_TIMEOUT_MS))),
+    serverExited,
+  ]);
   const connectedUsage = await usageNow();
   // How far apart the clocks of the generator processes are, measured before the run.
   const skews: Array<{ process: number; offsetMs: number; uncertaintyMs: number }> = [];
@@ -448,29 +495,43 @@ async function main(): Promise<void> {
     skews.push({ process: w, ...(await measureSkew(workers[w]!)) });
   }
 
+  // Each machine's clock against this one (this one is exactly zero).
+  const offsets = machineOffsets(
+    skews,
+    plan.map((p) => p.machine),
+    machines,
+  );
+
   const startAt = nowMs() + 500;
   const from = startAt + warmupSeconds * 1000;
   const to = from + durationSeconds * 1000;
   // On two machines, how busy each was over the window, and how much the hypervisor took.
   const ticksAt = (time: number) =>
     sleep(Math.max(0, time - nowMs())).then(() =>
-      Promise.all([systemCpuOn(local!), systemCpuOn(serverShell!)]),
+      Promise.all([local!, serverShell!, ...generatorShells].map((shell) => systemCpuOn(shell))),
     );
   const windowTicks: Promise<Array<CpuTicks | null>[]> | null = serverShell
     ? Promise.all([ticksAt(from), ticksAt(to)])
     : null;
   windowTicks?.catch(() => {});
-  for (const worker of workers) worker.send({ type: "go", from, to });
+  // The window in each process's own clock.
+  for (const [w, worker] of workers.entries()) {
+    const shift = offsets[plan[w]!.machine]!.offsetMs;
+    worker.send({ type: "go", from: from + shift, to: to + shift });
+  }
   await Promise.race([sleep(to + drainSeconds * 1000 - nowMs()), serverExited]);
 
   const results: WorkerResult[] = [];
-  const collected = Promise.all(workers.map((w) => expectMessage(w, "result")));
+  const collected = Promise.all(workers.map((w) => expectMessage(w, "result", RESULT_TIMEOUT_MS)));
   for (const worker of workers) worker.send({ type: "collect" });
-  for (const message of await collected) results.push(message.result as WorkerResult);
+  for (const message of await Promise.race([collected, serverExited])) {
+    results.push(message.result as WorkerResult);
+  }
   results.sort((a, b) => a.workerIndex - b.workerIndex);
   if (sampler) clearInterval(sampler);
   const ticks = windowTicks ? await windowTicks : null;
-  const sharesOf = (machine: 0 | 1) => {
+  /** 0: this machine, 1: the server machine, 2 and on: the other generator machines. */
+  const sharesOf = (machine: number) => {
     const [before, after] = [ticks?.[0]?.[machine], ticks?.[1]?.[machine]];
     return before && after ? cpuShares(before, after) : null;
   };
@@ -489,11 +550,37 @@ async function main(): Promise<void> {
     }
     return all;
   };
+  // The logs of processes on other machines are copied here, and their times put on this
+  // machine's clock by their machine's offset, so that one window applies to every edit.
+  const logsOf = async (r: WorkerResult) => {
+    const machine = plan[r.workerIndex]!.machine;
+    if (machine === 0) return { sends: readRows(r.sendsFile), receives: readRows(r.receivesFile) };
+    const shell = generatorShells[machine - 1]!;
+    const copy = (name: string) => path.join(tmp, `machine${machine}-${name}-${r.workerIndex}.bin`);
+    await fetchFile(shell.prefix, r.sendsFile, copy("sends"));
+    await fetchFile(shell.prefix, r.receivesFile, copy("receives"));
+    const back = -offsets[machine]!.offsetMs;
+    return {
+      sends: shiftColumn(readRows(copy("sends")), 3, 2, back),
+      receives: shiftColumn(readRows(copy("receives")), 4, 3, back),
+    };
+  };
+  // One copy at a time: each is a session on the connection that carries the machine's workers.
+  const logs: Array<{ sends: Float64Array; receives: Float64Array }> = [];
+  for (const r of results) logs.push(await logsOf(r));
+  const machineOfEditor = new Int32Array(editors);
+  for (const p of plan) machineOfEditor.fill(p.machine, p.from, p.to);
   const joined = joinLatencies({
-    sends: concat(results.map((r) => readRows(r.sendsFile))),
-    receives: concat(results.map((r) => readRows(r.receivesFile))),
+    sends: concat(logs.map((l) => l.sends)),
+    receives: concat(logs.map((l) => l.receives)),
     receivers: editors,
     window: { from, to },
+    ...(machines > 1
+      ? {
+          sameClock: (writer: number, receiver: number) =>
+            machineOfEditor[writer - clientIdOf(0)] === machineOfEditor[receiver],
+        }
+      : {}),
   });
   if (joined.latencies.length === 0) throw new Error("no latency was observed");
   const latency = summarize(joined.latencies);
@@ -556,7 +643,9 @@ async function main(): Promise<void> {
     negative: joined.negative,
     diverged: editors - commonCount,
     persistedMismatch,
-    machineQuiet: skipQuietCheck ? false : quiet.quiet && (!serverShell || serverQuiet.quiet),
+    machineQuiet: skipQuietCheck
+      ? false
+      : quiet.quiet && (!serverShell || serverQuiet.quiet) && generatorQuiet.every((q) => q.quiet),
   });
   const quietCheckOf = (check: typeof quiet) =>
     skipQuietCheck
@@ -604,8 +693,59 @@ async function main(): Promise<void> {
           },
           network: {
             pingBeforeRun: ping,
-            cpuInWindow: { machine: sharesOf(0), serverMachine: sharesOf(1) },
+            cpuInWindow: {
+              machine: sharesOf(0),
+              serverMachine: sharesOf(1),
+              ...(machines > 1
+                ? {
+                    generatorMachines: [
+                      sharesOf(0),
+                      ...generatorShells.map((_, k) => sharesOf(2 + k)),
+                    ],
+                  }
+                : {}),
+            },
           },
+        }
+      : {}),
+    // With several generator machines (Addendum 9): each of them, this one first.
+    ...(machines > 1
+      ? {
+          generatorMachines: [
+            {
+              shell: "this machine",
+              commit: where.commit,
+              dirty: where.dirty,
+              nodeVersion: where.nodeVersion,
+              machine: where.machine,
+              loadAverage: where.loadAverage,
+              quietCheck: quietCheckOf(quiet),
+              pingBeforeRun: ping,
+            },
+            ...generatorFacts.map((facts, k) => ({
+              shell: generatorShells[k]!.prefix[0]!,
+              commit: facts.commit,
+              dirty: facts.dirty,
+              nodeVersion: facts.nodeVersion,
+              machine: {
+                cpu: facts.cpu,
+                cores: facts.cores,
+                ramGiB: facts.ramGiB,
+                platform: facts.platform,
+              },
+              loadAverage: facts.loadAverage,
+              quietCheck: quietCheckOf(generatorQuiet[k]!),
+              pingBeforeRun: facts.ping,
+            })),
+          ].map((entry, m) => {
+            const mine = plan.filter((p) => p.machine === m);
+            return {
+              ...entry,
+              clockOffset: offsets[m]!,
+              processes: mine.map((p) => p.worker),
+              editors: { from: mine[0]!.from, to: mine[mine.length - 1]!.to },
+            };
+          }),
         }
       : {}),
     services: await serviceVersions(),
@@ -622,6 +762,7 @@ async function main(): Promise<void> {
       drainSeconds,
       generatorProcesses: workerCount,
       editorsPerGeneratorProcess: perWorker,
+      ...(machines > 1 ? { generatorMachines: machines } : {}),
       server: {
         command: "node --import tsx src/main.ts",
         nodeEnv: "production",
@@ -641,6 +782,14 @@ async function main(): Promise<void> {
       awarenessMessagesDeliveredPerSecond: messages.awareness / seconds,
     },
     latencyMs: latency,
+    // With several generator machines: the pairs across two machines, with the offset between
+    // their clocks subtracted. A check on the sample above, not part of it (Addendum 9).
+    ...(machines > 1
+      ? {
+          latencyMsAcrossMachines:
+            joined.acrossLatencies.length > 0 ? summarize(joined.acrossLatencies) : null,
+        }
+      : {}),
     latencyHistogram: histogram(joined.latencies),
     delivery: {
       expected: joined.expected,
@@ -649,11 +798,18 @@ async function main(): Promise<void> {
       duplicates: joined.duplicates,
       unmatched: joined.unmatched,
       negative: joined.negative,
+      ...(machines > 1
+        ? {
+            timedOnOneMachine: joined.latencies.length,
+            negativeAcrossMachines: joined.acrossNegative,
+          }
+        : {}),
     },
     server: serverStats,
     clockSkewBetweenGeneratorsAndOrchestrator: skews,
     generator: results.map((r) => ({
       process: r.workerIndex,
+      ...(machines > 1 ? { machine: plan[r.workerIndex]!.machine } : {}),
       eventLoopDelayMs: r.lag,
       cpuPercentOfOneCore: ((r.cpuMs.user + r.cpuMs.system) / r.windowMs) * 100,
     })),
@@ -672,7 +828,7 @@ async function main(): Promise<void> {
   writeFileSync(path.resolve(repoRoot, out), `${JSON.stringify(result, null, 2)}\n`);
   console.log(
     `${label}: ${verdict.status}  p50 ${latency.p50.toFixed(1)}  p95 ${latency.p95.toFixed(1)}  p99 ${latency.p99.toFixed(1)} ms  ` +
-      `(${joined.observed} samples, server rss max ${serverStats.rssMiB.windowMax.toFixed(0)} MiB, cpu ${serverStats.cpuPercentOfOneCore.windowMean.toFixed(0)}%)`,
+      `(${latency.count} samples${machines > 1 ? ` of ${joined.observed} deliveries` : ""}, server rss max ${serverStats.rssMiB.windowMax.toFixed(0)} MiB, cpu ${serverStats.cpuPercentOfOneCore.windowMean.toFixed(0)}%)`,
   );
   for (const reason of [...verdict.invalid, ...verdict.failed]) console.log(`  - ${reason}`);
 
@@ -688,6 +844,10 @@ async function shutdown(): Promise<void> {
     await stopRemoteServer(serverShell, remoteServerPid).catch((error: unknown) =>
       console.error(`could not stop the collab server on the server machine: ${String(error)}`),
     );
+  }
+  // The logs of the processes on other generator machines.
+  for (const { shell, dir } of remoteDirs) {
+    await shell.run(`rm -rf ${shellQuote(dir)}`).catch(() => {});
   }
   for (const child of children) child.kill("SIGTERM");
   await sleep(500);

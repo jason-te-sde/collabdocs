@@ -12,6 +12,12 @@ export interface JoinInput {
   /** Everyone who should see an edit: all editors; the writer itself does not receive its own. */
   receivers: number;
   window: { from: number; to: number };
+  /**
+   * With the editors on several machines: whether a writer (by Yjs client id) and a receiver
+   * (by index) stamp with the same clock. Only those pairs are latencies; the others are kept
+   * apart in `acrossLatencies`. Every delivery is counted either way. Absent: one clock.
+   */
+  sameClock?: (writerClientId: number, receiverIndex: number) => boolean;
 }
 
 export interface JoinResult {
@@ -28,10 +34,14 @@ export interface JoinResult {
   unmatched: number;
   /** Receives stamped earlier than their send: the clocks disagree. */
   negative: number;
+  /** Pairs whose writer and receiver are on different clocks (see `sameClock`). */
+  acrossLatencies: Float64Array;
+  /** Of those, the ones stamped earlier than their send. */
+  acrossNegative: number;
 }
 
 export function joinLatencies(input: JoinInput): JoinResult {
-  const { sends, receives, receivers, window } = input;
+  const { sends, receives, receivers, window, sameClock } = input;
   if (sends.length % 3 !== 0) throw new Error("sends must be rows of 3 numbers");
   if (receives.length % 4 !== 0) throw new Error("receives must be rows of 4 numbers");
 
@@ -56,6 +66,8 @@ export function joinLatencies(input: JoinInput): JoinResult {
   const edits = sentAt.length;
   const seen = new Uint8Array(edits * receivers);
   const latencies: number[] = [];
+  const across: number[] = [];
+  let acrossNegative = 0;
   let duplicates = 0;
   let unmatched = 0;
   let negative = 0;
@@ -74,6 +86,11 @@ export function joinLatencies(input: JoinInput): JoinResult {
     }
     seen[slot] = 1;
     const latency = receives[i + 3]! - sentAt[index]!;
+    if (sameClock && !sameClock(receives[i + 1]!, receiver)) {
+      if (latency < 0) acrossNegative += 1;
+      across.push(latency);
+      continue;
+    }
     if (latency < 0) negative += 1;
     latencies.push(latency);
   }
@@ -82,10 +99,12 @@ export function joinLatencies(input: JoinInput): JoinResult {
     latencies: Float64Array.from(latencies),
     edits,
     expected,
-    observed: latencies.length,
-    missing: expected - latencies.length,
+    observed: latencies.length + across.length,
+    missing: expected - latencies.length - across.length,
     duplicates,
     unmatched,
     negative,
+    acrossLatencies: Float64Array.from(across),
+    acrossNegative,
   };
 }
