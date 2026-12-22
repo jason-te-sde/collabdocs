@@ -2,7 +2,7 @@
 
 ## Set up
 
-Follow [Run it locally](README.md#run-it-locally). Then `npm run preflight` must pass on a clean checkout.
+Follow [Run it locally](docs/development.md#run-it-locally). Then `npm run preflight` must pass on a clean checkout.
 
 ## Rules the build enforces
 
@@ -26,4 +26,4 @@ Edit `apps/web/prisma/schema.prisma`, then `npm run db:migrate -w apps/web -- --
 
 ## Dependencies
 
-Versions are pinned exactly for the framework and the tools listed under "Things that will bite" in the README. A new dependency needs a reason in the commit message.
+Versions are pinned exactly for the framework and the tools listed under [Things that will bite](docs/development.md#things-that-will-bite). A new dependency needs a reason in the commit message.

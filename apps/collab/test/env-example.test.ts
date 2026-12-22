@@ -8,7 +8,7 @@ const base = { DATABASE_URL: "postgresql://localhost/x", COLLAB_TOKEN_SECRET: SE
 const readText = (relative: string) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const example = readText("../../web/.env.example");
 const configSource = readText("../src/config.ts");
-const readme = readText("../../../README.md");
+const development = readText("../../../docs/development.md");
 const operations = readText("../../../docs/operations.md");
 
 /** The COLLAB_ variables the server reads, found in its configuration code. */
@@ -43,11 +43,11 @@ describe(".env.example", () => {
     });
   });
 
-  it("lists every COLLAB_ variable the server reads, and so do the README and the operations guide", () => {
+  it("lists every COLLAB_ variable the server reads, and so do the development and operations guides", () => {
     expect(used.length).toBeGreaterThan(25);
     for (const [file, text] of [
       [".env.example", example],
-      ["README.md", readme],
+      ["docs/development.md", development],
       ["docs/operations.md", operations],
     ] as const) {
       const missing = used.filter((name) => !text.includes(name));

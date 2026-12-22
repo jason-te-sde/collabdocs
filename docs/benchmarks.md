@@ -2,6 +2,8 @@
 
 This page defines what the README's Performance numbers mean, how they are measured and when a measurement is thrown away. The protocol below was committed before the first measured run. If it has to change after numbers have been seen, the change is recorded in [Changes to the protocol](#changes-to-the-protocol) with its reason, and the earlier results stay in the repository.
 
+Where this page says the README's Performance section, its table or its blocks, they are now in [results.md](results.md#performance); the README keeps a summary generated from the same files.
+
 ## The claim
 
 > Sync latency under 100 ms.

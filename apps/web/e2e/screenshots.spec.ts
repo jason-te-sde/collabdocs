@@ -13,7 +13,7 @@ import {
 } from "./helpers";
 
 /**
- * Regenerates the README's screenshots: `SCREENSHOTS=1 npm run test:e2e -- screenshots`.
+ * Regenerates the screenshots in docs/images: `SCREENSHOTS=1 npm run test:e2e -- screenshots`.
  * Skipped otherwise, so that the normal run does not rewrite files in docs/.
  */
 test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to regenerate docs/images");
