@@ -238,7 +238,7 @@ function defined<T extends object>(value: T): Partial<T> {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
-/** Reads the configuration from environment variables. See the README for the list. */
+/** Reads the configuration from environment variables. See docs/development.md#limits for the list. */
 export function optionsFromEnv(env: NodeJS.ProcessEnv): CollabServerOptions {
   const databaseUrl = env.DATABASE_URL;
   const tokenSecret = env.COLLAB_TOKEN_SECRET;
