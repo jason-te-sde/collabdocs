@@ -1,6 +1,6 @@
 # The two services CollabDocs needs for development: PostgreSQL and Redis.
 # The web app and the collab server run on the host (npm run dev, npm run start),
-# see "Run it locally" in the README.
+# see "Run it locally" in docs/development.md.
 #
 #   docker compose up -d
 #   DATABASE_URL=postgresql://collabdocs:collabdocs@localhost:5432/collabdocs

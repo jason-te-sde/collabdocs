@@ -7,16 +7,21 @@ import {
   NETWORK_START,
   SETTINGS,
   START,
+  SUMMARY_END,
+  SUMMARY_START,
   TEXT_END,
   TEXT_START,
   WAN_MULTI_START,
   WAN_START,
   checkReadme,
+  checkSummary,
   normalizeTable,
   renderNetwork,
+  renderSummary,
   renderTable,
   renderText,
   withBlocks,
+  withSummary,
 } from "./readme-numbers.mjs";
 
 const run = (
@@ -498,7 +503,7 @@ test("without WAN results no WAN block is needed; with them it is, and a stale o
 test("the WAN block names its own setting and addendum, and the round trip next to the latencies", () => {
   const text = renderNetwork(wanRuns, base, SETTINGS.wan);
   assert.match(text, /^\*\*Coast to coast, over the public internet\.\*\*/);
-  assert.match(text, /\[addendum 8\]\(docs\/benchmarks\.md#addendum-8-/);
+  assert.match(text, /\[addendum 8\]\(benchmarks\.md#addendum-8-/);
   assert.doesNotMatch(text, /one data center/);
   assert.match(text, /the median of the runs' mean ping, was 66\.50 ms/);
   assert.match(text, /one-in-five: 50 editors 79\.5 ms \(loopback 8\.1 ms\)/);
@@ -593,7 +598,7 @@ test("a README made from every set, the runs on several generator machines inclu
 
 test("the several-machine text names the generator machines, the one-clock sample and every machine's round trip", () => {
   const text = renderNetwork(multiRuns, base, SETTINGS.networkMulti);
-  assert.match(text, /\[addendum 9\]\(docs\/benchmarks\.md#addendum-9-/);
+  assert.match(text, /\[addendum 9\]\(benchmarks\.md#addendum-9-/);
   assert.match(
     text,
     /the clients spread over 3 machines \(each Xeon 8168, 4 cores and 8 GB of RAM\)/,
@@ -660,4 +665,94 @@ test("generator machines of different processors are named as kinds, not as mach
     renderNetwork(mixed, base, SETTINGS.networkMulti),
     /the clients spread over 3 machines \(of these kinds: Xeon 8168, 4 cores and 8 GB of RAM; Xeon 8358, 4 cores and 8 GB of RAM\)/,
   );
+});
+
+test("the full blocks link to the protocol relative to docs/, where they live", () => {
+  const page = readmeWithMulti();
+  assert.ok(!page.includes("](docs/"), "a link still starts with docs/");
+  assert.match(page, /\[benchmarks\.md\]\(benchmarks\.md\)/);
+  assert.match(page, /\[addendum 7\]\(benchmarks\.md#addendum-7-/);
+});
+
+/** The README's summary: one row per size, one column per placement. */
+test("the summary gives each size's median p95 by placement, with the several-machine runs merged in", () => {
+  const text = renderSummary(base, networkRuns, wanRuns, multiRuns, []);
+  assert.match(text, /\| Editors \| Loopback \| One data center \| Coast to coast \|/);
+  assert.match(text, /\| 50 \(10 typing\) \| 8\.1 ms \| 8\.5 ms \| 79\.5 ms \|/);
+  assert.match(text, /\| 100 \(20 typing\) \| 30\.0 ms \| not run \| not run \|/);
+  assert.match(text, /\| 200 \(40 typing\) \| not run \| 1 of 1 failed \| not run \|/);
+  assert.match(text, /\| 50 \(50 typing\) \| 12\.0 ms \| 14\.0 ms \| not run \|/);
+  assert.match(text, /\| 100 \(100 typing\) \| not run \| no valid run \| not run \|/);
+  // One-in-five rows come before all-write rows, each by size.
+  assert.ok(text.indexOf("| 200 (40 typing)") < text.indexOf("| 50 (50 typing)"));
+});
+
+test("the summary names the machines and the round trips, as ranges when the sets differ", () => {
+  const text = renderSummary(base, networkRuns, wanRuns, multiRuns, []);
+  assert.match(text, /Loopback: one Apple M2 machine with 8 cores and 16 GB of RAM\./);
+  assert.match(
+    text,
+    /the server, PostgreSQL and Redis run on a machine with 4 cores and 8 GB of RAM and the clients on 1 or 3 other machines/,
+  );
+  // Each set's median ping, as its own block gives it: network 0.55 (0.5, 0.5, 0.61, 0.7),
+  // network-multi 0.47 (0.31, 0.47 and 0.48 from each run).
+  assert.match(renderNetwork(networkRuns, base), /mean ping, was 0\.55 ms/);
+  assert.match(
+    text,
+    /the round trip is 0\.47 to 0\.55 ms in one data center and 66\.50 ms coast to coast\./,
+  );
+});
+
+test("the summary says how busy the server was with the clients on several machines", () => {
+  const busy = multiRuns.map((r, i) => ({
+    ...r,
+    server: { ...r.server, cpuPercentOfOneCore: { windowMean: 104.2 + i } },
+  }));
+  const text = renderSummary(base, networkRuns, wanRuns, busy, []);
+  assert.match(
+    text,
+    /With the clients on 3 machines, the server process used 104% to 107% of one core in every run at 200 editors \(40 typing\) and 100 editors \(100 typing\), and none of the 1 counted runs was clean\./,
+  );
+  assert.doesNotMatch(renderSummary(base, networkRuns, wanRuns, [], []), /With the clients on/);
+});
+
+const readmeWithSummary = () =>
+  withSummary(
+    "# T\n\n## Performance\n\nSync latency, by placement.\n\n## License\n\nMIT 2026\n",
+    base,
+    networkRuns,
+    wanRuns,
+    multiRuns,
+    [],
+  );
+
+test("a README with the summary made from the results passes; a changed cell or file fails", () => {
+  const good = readmeWithSummary();
+  assert.ok(good.includes(SUMMARY_START) && good.includes(SUMMARY_END));
+  assert.deepEqual(checkSummary(good, base, networkRuns, wanRuns, multiRuns, []), []);
+  assert.ok(good.includes("| 8.5 ms |"));
+  assert.ok(
+    checkSummary(
+      good.replace("| 8.5 ms |", "| 7.5 ms |"),
+      base,
+      networkRuns,
+      wanRuns,
+      multiRuns,
+      [],
+    ).length > 0,
+  );
+  const changed = networkRuns.map((r) =>
+    r.label === "net-50-run2" ? { ...r, latencyMs: { ...r.latencyMs, p95: 9 } } : r,
+  );
+  assert.ok(checkSummary(good, base, changed, wanRuns, multiRuns, []).length > 0);
+});
+
+test("the README needs the summary block, and its hand-written text has no number", () => {
+  const missing = checkSummary("# T\n\n## Performance\n\ntext\n", base, networkRuns, wanRuns);
+  assert.ok(missing.some((p) => p.includes(SUMMARY_START)));
+  const good = readmeWithSummary();
+  for (const line of ["Sync latency, 3 runs.", "Sync latency, by three placements."]) {
+    const bad = good.replace("Sync latency, by placement.", line);
+    assert.ok(checkSummary(bad, base, networkRuns, wanRuns, multiRuns, []).length > 0, line);
+  }
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds the README's Lighthouse table from the `lighthouse-reports` artifacts of
-// several CI runs, so that the README never quotes a single run.
+// Builds the Lighthouse table of docs/results.md from the `lighthouse-reports` artifacts
+// of several CI runs, so that the table never quotes a single run.
 //
 // Each argument is the folder of one downloaded artifact (it holds
 // `.lighthouseci-desktop` and `.lighthouseci-mobile`); the folder's name is shown as the
@@ -8,7 +8,7 @@
 // number the CI gate looks at). The table then gives min / median / max of those
 // medians across the runs, and the lowest single report.
 //
-// usage: node scripts/lighthouse/readme-table.mjs [--readme README.md] <artifact-dir>...
+// usage: node scripts/lighthouse/readme-table.mjs [--readme docs/results.md] <artifact-dir>...
 //   --readme  replaces what is between the lighthouse-table markers in that file
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

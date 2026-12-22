@@ -82,4 +82,6 @@ docker compose -f deploy/compose.yml --env-file deploy/.env down -v   # stop and
 
 ## Not covered
 
-One server and one collab instance: no backups of the database, no monitoring, no second instance behind a load balancer (the collab server supports several instances through Redis; see the README).
+One server and one collab instance: no backups of the database, no monitoring, no second instance behind a load balancer (the collab server supports several instances through Redis; see [development.md](development.md#running-the-collab-server)).
+
+A live instance ran this way on one small cloud server from 2026-12-04 to 2026-12-19. It is no longer running.

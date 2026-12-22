@@ -43,7 +43,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Tests of the check
         run: node --test scripts/benchmarks/readme-numbers.test.mjs
-      - name: The README's performance table and numbers come from the committed results
+      - name: The performance numbers in the README and docs/results.md come from the committed results
         run: node scripts/benchmarks/readme-numbers.mjs
 
   lint:
@@ -221,7 +221,7 @@ jobs:
   # three pages (sign-in, the document list, the editor), three runs each, once
   # with the desktop preset and once with Lighthouse's default mobile emulation.
   # Performance and accessibility must each be at least 0.92 on the median, in
-  # both, or this job fails. The scores in the README come from a run of this job.
+  # both, or this job fails. The scores in docs/results.md come from runs of this job.
   lighthouse:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

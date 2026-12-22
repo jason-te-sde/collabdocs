@@ -1,11 +1,17 @@
 #!/usr/bin/env node
-// Keeps the README's Performance section honest: every number in it is bound to its source.
+// Keeps the performance numbers honest: every number in the Performance section of the README
+// and of docs/results.md is bound to its source.
 //
 // usage: node scripts/benchmarks/readme-numbers.mjs [--write] [--readme README.md]
-//                                                   [--results DIR] [--docs docs/benchmarks.md]
+//                                                   [--page docs/results.md] [--results DIR]
+//                                                   [--docs docs/benchmarks.md]
 //
-// The section has generated blocks, which this script writes from the committed results
-// files and compares exactly (after normalising Markdown table padding):
+// The README's section has one generated block:
+//   performance-summary  one row per size, one column per placement (loopback, one data
+//                        center, coast to coast): the median p95, or why there is none; the
+//                        machines and round trips; how busy the server was with the clients
+//                        on several machines
+// The results page's section has the full blocks (their links are relative to docs/):
 //   performance-text   the claim, the setup, the scenarios, the integrity summary, the
 //                      goal-2 verdict and the medians by size
 //   performance-table  one row per run, the verdict on the claim, and which instrument
@@ -17,13 +23,14 @@
 //   network-multi,     the same for the runs with the clients on several machines
 //   wan-multi          (results/network-multi/ and results/wan-multi/, Addendum 9), with each
 //                      generator machine's round trip and the busiest one's CPU
-// Every number in those blocks is the value of a field of the results files (or one of the
-// claim constants below, which must also appear in the protocol, docs/benchmarks.md),
-// printed at a fixed precision. The rest of the section is hand-written and must not
-// contain a number at all: no digit and no spelled-out number.
+// This script writes them from the committed results files and compares them exactly (after
+// normalising Markdown table padding). Every number in a block is the value of a field of the
+// results files (or one of the claim constants below, which must also appear in the protocol,
+// docs/benchmarks.md), printed at a fixed precision. The rest of each section is hand-written
+// and must not contain a number at all: no digit and no spelled-out number.
 //
 //   (default)  check: exit 1 and list the problems
-//   --write    regenerate the blocks in the README
+//   --write    regenerate the blocks in both files
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,9 +47,13 @@ export const NETWORK_MULTI_START = "<!-- network-multi:start -->";
 export const NETWORK_MULTI_END = "<!-- network-multi:end -->";
 export const WAN_MULTI_START = "<!-- wan-multi:start -->";
 export const WAN_MULTI_END = "<!-- wan-multi:end -->";
+export const SUMMARY_START = "<!-- performance-summary:start -->";
+export const SUMMARY_END = "<!-- performance-summary:end -->";
+// The full blocks live in docs/results.md, so their links are relative to docs/.
 const ADDENDUM_9 =
-  "[addendum 9](docs/benchmarks.md#addendum-9-the-two-sizes-one-generator-machine-could-not-drive-with-the-clients-on-three-machines)";
+  "[addendum 9](benchmarks.md#addendum-9-the-two-sizes-one-generator-machine-could-not-drive-with-the-clients-on-three-machines)";
 const DEFAULT_RESULTS = "apps/collab/bench/results";
+const DEFAULT_PAGE = "docs/results.md";
 
 /**
  * The runs with the server on another machine, by protocol addendum: each set is a folder of
@@ -56,7 +67,7 @@ export const SETTINGS = {
     end: NETWORK_END,
     heading: "Across a real network.",
     place: "on two machines in one data center, talking over its private network",
-    addendum: "[addendum 7](docs/benchmarks.md#addendum-7-the-runs-repeated-across-a-real-network)",
+    addendum: "[addendum 7](benchmarks.md#addendum-7-the-runs-repeated-across-a-real-network)",
   },
   wan: {
     dir: "wan",
@@ -66,7 +77,7 @@ export const SETTINGS = {
     place:
       "on two machines in data centers on opposite coasts of the United States, talking over the public internet",
     addendum:
-      "[addendum 8](docs/benchmarks.md#addendum-8-the-runs-repeated-coast-to-coast-over-the-public-internet)",
+      "[addendum 8](benchmarks.md#addendum-8-the-runs-repeated-coast-to-coast-over-the-public-internet)",
   },
   networkMulti: {
     dir: "network-multi",
@@ -169,7 +180,7 @@ function instrumentsLine(results) {
   const histogram = results.length - meter;
   const meterName = "the timer meter of `apps/collab/bench/lag.ts`";
   const histogramName = "Node's event-loop histogram";
-  const see = "see addendum 3 of [docs/benchmarks.md](docs/benchmarks.md)";
+  const see = "see addendum 3 of [benchmarks.md](benchmarks.md)";
   if (meter > 0 && histogram > 0) {
     return `The generator lag column mixes two instruments: ${histogramName} for ${plural(histogram)} and ${meterName} for ${plural(meter)} (${see}).`;
   }
@@ -322,7 +333,7 @@ export function renderText(results) {
             .map((n) => `${n} editors, ${n} of them typing`)
             .join("; ")}; generator processes: ${processes("all-write")}. It was added after the ${
             results.filter((r) => scenarioOf(r) === "one-in-five").length
-          } one-in-five runs, because in them only one editor in ${k} wrote; see [docs/benchmarks.md](docs/benchmarks.md).`
+          } one-in-five runs, because in them only one editor in ${k} wrote; see [benchmarks.md](benchmarks.md).`
         : ""
     }`,
     "",
@@ -338,6 +349,16 @@ export function renderText(results) {
 }
 
 const machineText = (m) => `${m.cpu}, ${m.cores} cores and ${m.ramGiB} GB of RAM`;
+
+/**
+ * The round trip a block reports for a set of runs: the median of the runs' mean pings, or with
+ * the clients on several machines, of every generator machine's. Measured before each run, so
+ * every run has one, counted or not.
+ */
+const medianPing = (runs, multi) =>
+  multi
+    ? median(runs.flatMap((r) => r.generatorMachines.map((g) => g.pingBeforeRun.avgMs)))
+    : median(runs.map((r) => r.network.pingBeforeRun.avgMs));
 
 /**
  * The network runs (Addendum 7), next to the loopback runs: the two machines, the round
@@ -367,10 +388,7 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
       "The network runs were not all made on the same machines and software; see the results files.",
     );
   }
-  // Measured before each run, so every run has one, counted or not.
-  const ping = multi
-    ? median(network.flatMap((r) => r.generatorMachines.map((g) => g.pingBeforeRun.avgMs)))
-    : median(network.map((r) => r.network.pingBeforeRun.avgMs));
+  const ping = medianPing(network, multi);
   const cpuOf = (runs) => median(runs.map((r) => r.server.cpuPercentOfOneCore.windowMean));
   const cpus = [];
   for (const scenario of ["one-in-five", "all-write"]) {
@@ -483,6 +501,159 @@ export function renderNetwork(network, loopback, setting = SETTINGS.network) {
   ].join("\n");
 }
 
+/** One cell of the summary: the median p95 of the counted runs, or why there is none. */
+function summaryCell(runs) {
+  if (runs.length === 0) return "not run";
+  const countedRuns = runs.filter((r) => r.verdict.status !== "invalid");
+  if (countedRuns.length === 0) return "no valid run";
+  const failed = countedRuns.filter((r) => r.verdict.status === "failed").length;
+  if (failed > 0) return `${failed} of ${countedRuns.length} failed`;
+  return `${fixed(median(countedRuns.map((r) => r.latencyMs.p95)), 1)} ms`;
+}
+
+/** "a ms", or "a to b ms" when the sets' round trips differ. */
+function pingRange(sets) {
+  const values = sets
+    .filter(([runs]) => runs.length > 0)
+    .map(([runs, multi]) => medianPing(runs, multi))
+    .sort((a, b) => a - b);
+  if (values.length === 0) return null;
+  const [lo, hi] = [fixed(values[0], 2), fixed(values[values.length - 1], 2)];
+  return lo === hi ? `${lo} ms` : `${lo} to ${hi} ms`;
+}
+
+/** Each size of the runs, one-in-five first, as "200 editors (40 typing)" or a row label. */
+function sizeLabels(runs) {
+  const out = [];
+  for (const scenario of ["one-in-five", "all-write"]) {
+    for (const editors of sizes(runs, scenario)) {
+      const { writers } = runs.find(
+        (r) => scenarioOf(r) === scenario && r.parameters.editors === editors,
+      ).parameters;
+      out.push({ scenario, editors, writers });
+    }
+  }
+  return out;
+}
+
+/**
+ * The README's summary: one row per size, one column per placement (the runs with the clients
+ * on several machines join their placement), the machines and round trips, and how busy the
+ * server was with the clients on several machines.
+ */
+export function renderSummary(results, network = [], wan = [], networkMulti = [], wanMulti = []) {
+  const placements = [
+    ["Loopback", results],
+    ["One data center", [...network, ...networkMulti]],
+    ["Coast to coast", [...wan, ...wanMulti]],
+  ];
+  const rows = sizeLabels(placements.flatMap(([, runs]) => runs)).map(
+    ({ scenario, editors, writers }) =>
+      `| ${editors} (${writers} typing) | ${placements
+        .map(([, runs]) =>
+          summaryCell(
+            runs.filter((r) => scenarioOf(r) === scenario && r.parameters.editors === editors),
+          ),
+        )
+        .join(" | ")} |`,
+  );
+  const loop = results[0].machine;
+  const lines = [
+    `| Editors | ${placements.map(([name]) => name).join(" | ")} |`,
+    `| --- |${placements.map(() => " --- |").join("")}`,
+    ...rows,
+    "",
+    `Each cell is the median, over the counted runs of that size, of a run's p95 sync latency. A run fails when the server is the reason it is not clean: a disconnect, a server warning, a missing delivery or a diverging document. A run is invalid, and not counted, when the load generator lagged or a machine was not quiet. Loopback: one ${loop.cpu} machine with ${loop.cores} cores and ${loop.ramGiB} GB of RAM.`,
+  ];
+  const remote = [...network, ...wan, ...networkMulti, ...wanMulti];
+  if (remote.length > 0) {
+    const size = (m) => `${m.cores} cores and ${m.ramGiB} GB of RAM`;
+    const servers = [...new Set(remote.map((r) => size(r.serverMachine.machine)))];
+    const clients = [...new Set(remote.map((r) => r.parameters.generatorMachines ?? 1))].sort(
+      (a, b) => a - b,
+    );
+    const trips = [
+      [pingRange([[network], [networkMulti, true]]), "in one data center"],
+      [pingRange([[wan], [wanMulti, true]]), "coast to coast"],
+    ].filter(([range]) => range !== null);
+    lines[lines.length - 1] +=
+      ` Across a network, the server, PostgreSQL and Redis run on a machine with ${servers.join(" or ")} and the clients on ${clients.join(" or ")} other machines; the round trip is ${trips
+        .map(([range, where]) => `${range} ${where}`)
+        .join(" and ")}.`;
+  }
+  const several = [...networkMulti, ...wanMulti];
+  if (several.length > 0) {
+    const machines = [...new Set(several.map((r) => r.parameters.generatorMachines))].join(" or ");
+    const cpu = several.map((r) => r.server.cpuPercentOfOneCore.windowMean);
+    const [lo, hi] = [fixed(Math.min(...cpu), 0), fixed(Math.max(...cpu), 0)];
+    const at = sizeLabels(several)
+      .map(({ editors, writers }) => `${editors} editors (${writers} typing)`)
+      .join(" and ");
+    const countedRuns = several.filter((r) => r.verdict.status !== "invalid");
+    const clean = countedRuns.filter((r) => r.verdict.status === "valid").length;
+    const verdict =
+      countedRuns.length === 0
+        ? "and no run was valid"
+        : clean === 0
+          ? `and none of the ${countedRuns.length} counted runs was clean`
+          : `and ${clean} of the ${countedRuns.length} counted runs were clean`;
+    lines.push(
+      "",
+      `With the clients on ${machines} machines, the server process used ${lo === hi ? `${lo}%` : `${lo}% to ${hi}%`} of one core in every run at ${at}, ${verdict}.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+const summaryBlock = (...sets) => `${SUMMARY_START}\n${renderSummary(...sets)}\n${SUMMARY_END}`;
+
+/** The README with its summary block (re)written. */
+export function withSummary(
+  readme,
+  results,
+  network = [],
+  wan = [],
+  networkMulti = [],
+  wanMulti = [],
+) {
+  return replaceBlock(
+    readme,
+    SUMMARY_START,
+    SUMMARY_END,
+    summaryBlock(results, network, wan, networkMulti, wanMulti),
+    /^## Performance\n/m,
+  );
+}
+
+/** The problems of the README: the summary block missing or stale, a number in the hand-written text. */
+export function checkSummary(
+  readme,
+  results,
+  network = [],
+  wan = [],
+  networkMulti = [],
+  wanMulti = [],
+) {
+  if (results.length === 0) return ["there are no results files"];
+  const problems = [];
+  let prose = performanceSection(readme);
+  const a = prose.indexOf(SUMMARY_START);
+  const b = prose.indexOf(SUMMARY_END);
+  if (a < 0 || b < a) {
+    problems.push(`it has no ${SUMMARY_START} ... ${SUMMARY_END} block in its Performance section`);
+  } else {
+    const expected = summaryBlock(results, network, wan, networkMulti, wanMulti);
+    if (normalizeTable(prose.slice(a, b + SUMMARY_END.length)) !== normalizeTable(expected)) {
+      problems.push(
+        `the block ${SUMMARY_START} is not what the results files produce; run: node scripts/benchmarks/readme-numbers.mjs --write`,
+      );
+    }
+    prose = prose.slice(0, a) + prose.slice(b + SUMMARY_END.length);
+  }
+  problems.push(...proseProblems(prose));
+  return problems;
+}
+
 /** A table without its padding: Prettier aligns columns and puts blank lines around blocks. */
 export function normalizeTable(text) {
   return text
@@ -559,12 +730,33 @@ export function withBlocks(
   return out;
 }
 
+/** A problem for every digit and spelled-out number in hand-written text. */
+function proseProblems(prose) {
+  const problems = [];
+  for (const line of prose.split("\n")) {
+    const digit = /\d+(?:[.,]\d+)*/.exec(line);
+    if (digit)
+      problems.push(`hand-written text has a number (${digit[0]}): "${line.trim().slice(0, 60)}"`);
+    const word = SPELLED.exec(line);
+    if (word)
+      problems.push(
+        `hand-written text has a spelled-out number (${word[0]}): "${line.trim().slice(0, 60)}"`,
+      );
+  }
+  return problems;
+}
+
 /** The text of the Performance section: from its heading to the next second-level heading. */
 export function performanceSection(readme) {
   const match = /^## Performance\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme);
   return match ? match[1] : "";
 }
 
+/**
+ * The problems of the page with the full blocks (docs/results.md): a block missing, stale or
+ * without its results, a number in the hand-written text, a claim constant missing from the
+ * protocol.
+ */
 export function checkReadme(
   readme,
   results,
@@ -590,7 +782,7 @@ export function checkReadme(
       blocks.push([setting.start, setting.end, settingBlock(setting, runs, results)]);
     } else if (readme.includes(setting.start)) {
       problems.push(
-        `the README has a ${setting.start} block but there are no results files in ${setting.dir}/`,
+        `it has a ${setting.start} block but there are no results files in ${setting.dir}/`,
       );
     }
   }
@@ -599,7 +791,7 @@ export function checkReadme(
     const a = readme.indexOf(start);
     const b = readme.indexOf(end);
     if (a < 0 || b < a) {
-      problems.push(`the README has no ${start} ... ${end} block in its Performance section`);
+      problems.push(`it has no ${start} ... ${end} block in its Performance section`);
       continue;
     }
     if (normalizeTable(readme.slice(a, b + end.length)) !== normalizeTable(expected)) {
@@ -611,16 +803,7 @@ export function checkReadme(
     const b2 = prose.indexOf(end);
     if (a2 >= 0 && b2 > a2) prose = prose.slice(0, a2) + prose.slice(b2 + end.length);
   }
-  prose.split("\n").forEach((line, i) => {
-    const digit = /\d+(?:[.,]\d+)*/.exec(line);
-    if (digit)
-      problems.push(`hand-written text has a number (${digit[0]}): "${line.trim().slice(0, 60)}"`);
-    const word = SPELLED.exec(line);
-    if (word)
-      problems.push(
-        `hand-written text has a spelled-out number (${word[0]}): "${line.trim().slice(0, 60)}"`,
-      );
-  });
+  problems.push(...proseProblems(prose));
   if (docs !== null) {
     for (const constant of [`${CLAIM.p95Ms} ms`, `at ${CLAIM.editors} editors`]) {
       if (!docs.includes(constant))
@@ -636,6 +819,7 @@ function main() {
     return index >= 0 ? process.argv[index + 1] : fallback;
   };
   const readmePath = arg("readme", "README.md");
+  const pagePath = arg("page", DEFAULT_PAGE);
   const resultsDir = arg("results", DEFAULT_RESULTS);
   const results = loadResults(resultsDir);
   const setOf = (setting) => {
@@ -647,21 +831,27 @@ function main() {
   const networkMulti = setOf(SETTINGS.networkMulti);
   const wanMulti = setOf(SETTINGS.wanMulti);
   const readme = readFileSync(readmePath, "utf8");
+  const page = readFileSync(pagePath, "utf8");
+  const sets = [results, network, wan, networkMulti, wanMulti];
   const count = `${results.length} results files, ${network.length} network, ${wan.length} WAN, ${networkMulti.length} several-machine network and ${wanMulti.length} several-machine WAN results files`;
   if (process.argv.includes("--write")) {
-    writeFileSync(readmePath, withBlocks(readme, results, network, wan, networkMulti, wanMulti));
-    console.log(`readme-numbers: wrote the blocks for ${count}`);
+    writeFileSync(pagePath, withBlocks(page, ...sets));
+    writeFileSync(readmePath, withSummary(readme, ...sets));
+    console.log(`readme-numbers: wrote the blocks of ${pagePath} and ${readmePath} for ${count}`);
     return;
   }
-  const problems = checkReadme(
-    readme,
-    results,
-    readFileSync(arg("docs", DEFAULT_DOCS), "utf8"),
-    network,
-    wan,
-    networkMulti,
-    wanMulti,
-  );
+  const problems = [
+    ...checkReadme(
+      page,
+      results,
+      readFileSync(arg("docs", DEFAULT_DOCS), "utf8"),
+      network,
+      wan,
+      networkMulti,
+      wanMulti,
+    ).map((p) => `${pagePath}: ${p}`),
+    ...checkSummary(readme, ...sets).map((p) => `${readmePath}: ${p}`),
+  ];
   if (problems.length > 0) {
     console.error(problems.join("\n"));
     console.error(`readme-numbers: ${problems.length} problem(s)`);
